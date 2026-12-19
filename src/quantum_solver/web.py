@@ -22,6 +22,7 @@ from .timeline import render_timeline
 
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+STANDALONE_DIR = Path(__file__).resolve().parents[2] / "docs"
 GATE_ORDER = ("H", "X", "Y", "Z", "S", "SX", "T", "I", "CNOT")
 GATE_DESCRIPTIONS = {
     "H": "Hadamard — creates equal superposition",
@@ -121,9 +122,11 @@ class QuantumSolverHTTPServer(ThreadingHTTPServer):
         server_address: Tuple[str, int],
         examples_dir: Path,
         static_dir: Path = STATIC_DIR,
+        standalone_dir: Path = STANDALONE_DIR,
     ) -> None:
         self.examples_dir = examples_dir
         self.static_dir = static_dir
+        self.standalone_dir = standalone_dir
         super().__init__(server_address, QuantumSolverRequestHandler)
 
 
@@ -147,8 +150,8 @@ class QuantumSolverRequestHandler(BaseHTTPRequestHandler):
     def _send_error_json(self, message: str, status: HTTPStatus) -> None:
         self._send_json({"error": message}, status=status)
 
-    def _send_static_file(self, rel_path: str) -> None:
-        static_root = self.server.static_dir.resolve()
+    def _send_static_file(self, rel_path: str, *, root_dir: Optional[Path] = None) -> None:
+        static_root = (root_dir if root_dir is not None else self.server.static_dir).resolve()
         candidate = (static_root / rel_path).resolve()
         try:
             candidate.relative_to(static_root)
@@ -199,6 +202,17 @@ class QuantumSolverRequestHandler(BaseHTTPRequestHandler):
 
         if path == "/" or path == "/index.html":
             self._send_static_file("index.html")
+            return
+
+        if path == "/standalone":
+            self.send_response(HTTPStatus.MOVED_PERMANENTLY)
+            self.send_header("Location", "/standalone/")
+            self.end_headers()
+            return
+
+        if path == "/standalone/" or path.startswith("/standalone/"):
+            rel = unquote(path[len("/standalone/") :]).lstrip("/") or "index.html"
+            self._send_static_file(rel, root_dir=self.server.standalone_dir)
             return
 
         if path.startswith("/static/"):
@@ -401,6 +415,7 @@ def create_server(
     port: int = 8765,
     examples_dir: Optional[Path] = None,
     static_dir: Path = STATIC_DIR,
+    standalone_dir: Path = STANDALONE_DIR,
 ) -> QuantumSolverHTTPServer:
     resolved_examples = (
         Path(examples_dir) if examples_dir is not None else _default_examples_dir()
@@ -409,6 +424,7 @@ def create_server(
         (host, port),
         examples_dir=resolved_examples,
         static_dir=static_dir,
+        standalone_dir=standalone_dir,
     )
 
 
@@ -452,7 +468,8 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
     )
     bound_host, bound_port = server.server_address[:2]
     url = f"http://{bound_host}:{bound_port}/"
-    print(f"QuantumSolver Web UI listening at {url}")
+    print(f"QuantumSolver Web UI (Python backend) listening at {url}")
+    print(f"Standalone In-Browser JS UI available at         {url}standalone/")
     print("Press Ctrl+C to stop.")
 
     if not args.no_browser:

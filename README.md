@@ -66,6 +66,13 @@ Pass `--no-browser` if you don't want the browser opened automatically, or `--ho
 - **Fast state setup:** Use one-click basis/Bell/GHZ/phase presets, Cartesian math expressions (e.g. `1/sqrt(2)`, `cos(pi/4)`), Polar `(r, θ°)` with quick phase chips, or an interactive Gate Builder to construct initial and target states.
 - **Solve & inspect in place:** Press `Ctrl+Enter` to run the solver with a configurable time limit, overlay solved gates directly onto the grid, scrub through intermediate quantum states, view the ASCII timeline, and import/export or save CLI-compatible JSON directly to `examples/`.
 
+## Static Browser-Only Version (GitHub Pages)
+
+A full vanilla JavaScript port of the solver lives in `docs/` (`docs/index.html`, `docs/quantum-solver.js`, `docs/solver-worker.js`, `docs/app.js`). It runs 100% client-side in a Web Worker with zero server required, supports `localStorage` saves and `#puzzle=...` shareable links, and keeps exact parity with the Python solver.
+
+- **Side-by-side comparison locally:** While running `python -m quantum_solver.web`, open `http://127.0.0.1:8765/` for the Python-backed UI and `http://127.0.0.1:8765/standalone/` for the pure-JS browser version (or use the header switcher link).
+- **Host on GitHub Pages:** In your GitHub repository go to **Settings → Pages**, set **Source** to **Deploy from a branch**, select branch `main` and folder `/docs`, and save. GitHub Pages will serve `docs/index.html` directly with no build step or server costs.
+
 ## Configuration schema
 
 - `num_qubits` (int): Number of qubits in the system.

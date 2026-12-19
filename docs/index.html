@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>QuantumSolver — Browser JS Puzzle Studio</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header & Primary Actions -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">|ψ⟩</div>
+        <div>
+          <div class="brand-title-row">
+            <h1>QuantumSolver</h1>
+            <span class="engine-badge" title="Solved 100% locally in your browser with vanilla JavaScript">In-Browser JS</span>
+            <a id="pythonEngineLink" href="/" class="engine-switch-link" hidden title="Switch to the Python server backend for side-by-side comparison">Switch to Python Engine</a>
+          </div>
+          <p class="brand-sub">Standalone Static Puzzle Builder &amp; Solver (No Server Required)</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <div class="control-group">
+          <label for="exampleSelect" class="sr-only">Load example or saved puzzle</label>
+          <select id="exampleSelect" class="select-input" title="Load a built-in example or browser-saved puzzle">
+            <option value="">Load puzzle…</option>
+          </select>
+          <button id="newPuzzleBtn" class="btn btn-ghost" title="Start a fresh puzzle">New</button>
+        </div>
+
+        <div class="control-group">
+          <button id="importBtn" class="btn btn-ghost" title="Import or paste JSON config">Import</button>
+          <button id="saveExampleBtn" class="btn btn-ghost" title="Save puzzle in browser storage">Save</button>
+          <button id="shareLinkBtn" class="btn btn-ghost" title="Copy a shareable URL containing this puzzle">Share Link</button>
+          <button id="copyJsonBtn" class="btn btn-ghost" title="Copy CLI-compatible JSON config">Copy JSON</button>
+          <button id="downloadJsonBtn" class="btn btn-ghost" title="Download puzzle JSON file">Export</button>
+        </div>
+
+        <div class="control-group solve-group">
+          <label class="inline-label" for="timeoutSelect" title="Maximum solver time">
+            <span>Limit</span>
+            <select id="timeoutSelect" class="select-input select-compact">
+              <option value="5">5s</option>
+              <option value="15" selected>15s</option>
+              <option value="30">30s</option>
+              <option value="60">60s</option>
+            </select>
+          </label>
+          <button id="cancelSolveBtn" class="btn btn-danger-ghost" hidden title="Abort running search">Cancel</button>
+          <button id="solveBtn" class="btn btn-primary" title="Run in-browser JS solver (Ctrl+Enter)">
+            <span class="solve-spinner" id="solveSpinner" hidden></span>
+            <span id="solveBtnLabel">Solve Puzzle</span>
+            <kbd>Ctrl+↵</kbd>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main class="main-content">
+      <!-- Row 1: Global Parameters & Allowed Gates -->
+      <section class="card params-bar" aria-label="Puzzle parameters">
+        <div class="param-block">
+          <span class="field-label">Qubits</span>
+          <div class="stepper">
+            <button class="step-btn" id="qubitsDec" aria-label="Decrease qubits">−</button>
+            <input type="number" id="numQubitsInput" min="1" max="4" value="1" class="num-input" aria-label="Number of qubits">
+            <button class="step-btn" id="qubitsInc" aria-label="Increase qubits">+</button>
+          </div>
+        </div>
+
+        <div class="param-block">
+          <span class="field-label">Layers</span>
+          <div class="stepper">
+            <button class="step-btn" id="layersDec" aria-label="Decrease layers">−</button>
+            <input type="number" id="layersInput" min="1" max="30" value="6" class="num-input" aria-label="Maximum layers">
+            <button class="step-btn" id="layersInc" aria-label="Increase layers">+</button>
+          </div>
+        </div>
+
+        <div class="param-block">
+          <label class="field-label" for="toleranceInput">Tolerance</label>
+          <input type="text" id="toleranceInput" value="1e-6" class="text-input compact-input" aria-label="Distance tolerance">
+        </div>
+
+        <div class="param-block gates-block">
+          <div class="gates-block-head">
+            <span class="field-label">Global Allowed Gates</span>
+            <div class="mini-presets">
+              <button class="chip-btn" data-gate-preset="all">All</button>
+              <button class="chip-btn" data-gate-preset="clifford">Clifford</button>
+              <button class="chip-btn" data-gate-preset="pauli-h">Pauli+H</button>
+              <button class="chip-btn" data-gate-preset="bell">H+CNOT</button>
+            </div>
+          </div>
+          <div id="globalGatesBar" class="gate-toggle-row" role="group" aria-label="Global allowed gates"></div>
+        </div>
+      </section>
+
+      <!-- Row 2: Interactive Circuit Grid -->
+      <section class="card circuit-section" aria-label="Circuit board">
+        <div class="section-header">
+          <div class="section-title-row">
+            <h2>Circuit Grid</h2>
+            <span class="badge badge-subtle" id="circuitSummaryBadge">0 fixed · 0 layer constraints</span>
+            <span class="badge badge-warn" id="staleSolutionBadge" hidden>Circuit changed — click Solve to update</span>
+          </div>
+          <div class="section-actions">
+            <button id="addLayerQuickBtn" class="btn btn-sm btn-ghost">+ Layer</button>
+            <button id="clearFixedBtn" class="btn btn-sm btn-ghost">Clear Fixed</button>
+            <button id="clearConstraintsBtn" class="btn btn-sm btn-ghost">Clear Constraints</button>
+            <button id="clearSolutionBtn" class="btn btn-sm btn-ghost" hidden>Clear Solution</button>
+          </div>
+        </div>
+
+        <div class="palette-bar">
+          <span class="palette-label">Pin Fixed Gate:</span>
+          <div id="toolPalette" class="tool-palette" role="toolbar" aria-label="Gate painting tools"></div>
+          <span class="palette-hint" id="paletteHint">Click any cell to pin · Right-click to clear · Click L# header for constraints</span>
+        </div>
+
+        <div class="circuit-scroll">
+          <div id="circuitGrid" class="circuit-grid" tabindex="0" aria-label="Interactive qubit by layer circuit grid"></div>
+        </div>
+
+        <!-- Inline Layer Inspector -->
+        <div id="layerInspector" class="layer-inspector">
+          <div class="layer-inspector-empty" id="layerInspectorEmpty">
+            Click any layer header (<strong>L1</strong>, <strong>L2</strong>, …) to configure per-layer gate constraints or insert/remove steps.
+          </div>
+          <div class="layer-inspector-content" id="layerInspectorContent" hidden>
+            <div class="inspector-top">
+              <div class="inspector-title">
+                <strong id="inspectorStepTitle">Layer 1</strong>
+                <span class="badge badge-subtle" id="inspectorStepStatus">Global gates</span>
+              </div>
+              <div class="inspector-step-actions">
+                <button id="insertBeforeBtn" class="btn btn-sm btn-ghost">+ Insert Before</button>
+                <button id="insertAfterBtn" class="btn btn-sm btn-ghost">+ Insert After</button>
+                <button id="duplicateLayerBtn" class="btn btn-sm btn-ghost">Duplicate</button>
+                <button id="deleteLayerBtn" class="btn btn-sm btn-danger-ghost">Delete Layer</button>
+                <button id="closeInspectorBtn" class="btn btn-sm btn-ghost" aria-label="Close layer inspector">✕</button>
+              </div>
+            </div>
+
+            <div class="inspector-body">
+              <div class="inspector-group">
+                <span class="field-label">Per-Layer Gate Allowlist</span>
+                <div class="inspector-constraint-controls">
+                  <label class="toggle-check">
+                    <input type="checkbox" id="layerCustomConstraintCheck">
+                    <span>Override global gates for this step</span>
+                  </label>
+                  <div id="layerConstraintGates" class="gate-toggle-row"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Row 3: Fast State Setup (Initial & Target) -->
+      <section class="states-layout" aria-label="Quantum state editors">
+        <!-- Initial State Card -->
+        <div class="card state-card" id="initialStateCard" data-state-kind="initial">
+          <div class="state-card-header">
+            <div class="state-title-group">
+              <h2>Initial State <span class="ket-tag">|ψ₀⟩</span></h2>
+              <span class="norm-badge" id="initialNormBadge">‖ψ‖ = 1.000</span>
+            </div>
+            <div class="mode-tabs" role="tablist">
+              <button class="mode-tab active" data-kind="initial" data-mode="cartesian">Cartesian</button>
+              <button class="mode-tab" data-kind="initial" data-mode="polar">Polar (r, θ°)</button>
+              <button class="mode-tab" data-kind="initial" data-mode="builder">Gate Builder</button>
+            </div>
+          </div>
+          <div class="presets-row" id="initialPresets"></div>
+          <div class="state-editor-body" id="initialEditorBody"></div>
+          <div class="state-card-footer">
+            <button class="btn btn-sm btn-ghost" id="initialNormalizeBtn">Normalize</button>
+            <button class="btn btn-sm btn-ghost" id="initialCopyTargetBtn">Copy from Target</button>
+          </div>
+        </div>
+
+        <!-- Middle Swap Column -->
+        <div class="swap-column">
+          <button id="swapStatesBtn" class="btn btn-icon" title="Swap Initial and Target states" aria-label="Swap Initial and Target states">⇄</button>
+        </div>
+
+        <!-- Target State Card -->
+        <div class="card state-card" id="targetStateCard" data-state-kind="target">
+          <div class="state-card-header">
+            <div class="state-title-group">
+              <h2>Target State <span class="ket-tag">|ψₜ⟩</span></h2>
+              <span class="norm-badge" id="targetNormBadge">‖ψ‖ = 1.000</span>
+            </div>
+            <div class="mode-tabs" role="tablist">
+              <button class="mode-tab active" data-kind="target" data-mode="cartesian">Cartesian</button>
+              <button class="mode-tab" data-kind="target" data-mode="polar">Polar (r, θ°)</button>
+              <button class="mode-tab" data-kind="target" data-mode="builder">Gate Builder</button>
+            </div>
+          </div>
+          <div class="presets-row" id="targetPresets"></div>
+          <div class="state-editor-body" id="targetEditorBody"></div>
+          <div class="state-card-footer">
+            <button class="btn btn-sm btn-ghost" id="targetNormalizeBtn">Normalize</button>
+            <button class="btn btn-sm btn-ghost" id="targetFromFixedBtn" title="Set target by simulating current fixed gates on initial state">From Fixed Gates</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Row 4: Solver Output, Step Inspector, Timeline & JSON -->
+      <section class="card results-section" aria-label="Solver results and JSON preview">
+        <div class="results-header">
+          <div class="result-tabs" role="tablist">
+            <button class="result-tab active" data-result-tab="inspector">Solution &amp; Step Inspector</button>
+            <button class="result-tab" data-result-tab="timeline">ASCII Timeline</button>
+            <button class="result-tab" data-result-tab="json">Live JSON Config &amp; Result</button>
+          </div>
+          <div id="resultStatusBanner" class="result-status status-idle">Ready to solve (in-browser JS)</div>
+        </div>
+
+        <!-- Tab 1: Visual Step Inspector -->
+        <div class="result-panel" id="panel-inspector">
+          <div id="inspectorPlaceholder" class="empty-state">
+            Configure your initial &amp; target states, pin any fixed gates on the circuit grid, and press <strong>Solve Puzzle</strong> (or <kbd>Ctrl+Enter</kbd>). Everything runs directly in your browser.
+          </div>
+          <div id="solutionDetails" hidden>
+            <div class="solution-metrics">
+              <div class="metric">
+                <span class="metric-label">Status</span>
+                <strong class="metric-value" id="metricStatus">—</strong>
+              </div>
+              <div class="metric">
+                <span class="metric-label">Layers Used</span>
+                <strong class="metric-value" id="metricLayers">—</strong>
+              </div>
+              <div class="metric">
+                <span class="metric-label">Final Distance</span>
+                <strong class="metric-value mono" id="metricDistance">—</strong>
+              </div>
+              <div class="metric">
+                <span class="metric-label">JS Solve Time</span>
+                <strong class="metric-value mono" id="metricTime">—</strong>
+              </div>
+              <div class="metric">
+                <span class="metric-label">States Explored</span>
+                <strong class="metric-value mono" id="metricNodes">—</strong>
+              </div>
+              <div class="metric metric-actions">
+                <button id="pinSolutionBtn" class="btn btn-sm btn-ghost" title="Copy solved gates into Fixed Gates">Pin Solution to Grid</button>
+              </div>
+            </div>
+
+            <div class="step-scrubber">
+              <div class="scrubber-controls">
+                <button id="stepPrevBtn" class="btn btn-sm btn-ghost">◀ Prev</button>
+                <span id="stepReadout" class="step-readout">Step 0 (Initial)</span>
+                <button id="stepNextBtn" class="btn btn-sm btn-ghost">Next ▶</button>
+              </div>
+              <div id="stepPills" class="step-pills"></div>
+            </div>
+
+            <div id="stepStateView" class="step-state-view"></div>
+          </div>
+        </div>
+
+        <!-- Tab 2: ASCII Timeline -->
+        <div class="result-panel" id="panel-timeline" hidden>
+          <div class="panel-toolbar">
+            <span class="muted">Exact CLI-format ASCII timeline generated in JavaScript</span>
+            <button id="copyTimelineBtn" class="btn btn-sm btn-ghost">Copy Timeline</button>
+          </div>
+          <pre id="timelineOutput" class="code-box">(Run the solver to generate the ASCII timeline.)</pre>
+        </div>
+
+        <!-- Tab 3: Live JSON Config & Result -->
+        <div class="result-panel" id="panel-json" hidden>
+          <div class="json-split">
+            <div class="json-pane">
+              <div class="panel-toolbar">
+                <strong>Puzzle Config JSON (CLI compatible)</strong>
+                <div>
+                  <button id="copyConfigInlineBtn" class="btn btn-sm btn-ghost">Copy</button>
+                  <button id="downloadConfigInlineBtn" class="btn btn-sm btn-ghost">Download</button>
+                </div>
+              </div>
+              <pre id="configJsonPreview" class="code-box"></pre>
+            </div>
+            <div class="json-pane">
+              <div class="panel-toolbar">
+                <strong>Last Solver Result JSON</strong>
+                <div>
+                  <button id="copyResultInlineBtn" class="btn btn-sm btn-ghost">Copy</button>
+                  <button id="downloadResultInlineBtn" class="btn btn-sm btn-ghost">Download</button>
+                </div>
+              </div>
+              <pre id="resultJsonPreview" class="code-box">(No solver result yet.)</pre>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Import JSON Modal -->
+  <div id="importModal" class="modal-backdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="importModalTitle">
+      <div class="modal-header">
+        <h3 id="importModalTitle">Import Puzzle JSON</h3>
+        <button class="btn btn-sm btn-ghost" data-close-modal="importModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="file-upload-row">
+          <label for="jsonFileInput" class="btn btn-ghost">Choose .json file…</label>
+          <input type="file" id="jsonFileInput" accept=".json,application/json" hidden>
+          <span class="muted" id="fileUploadStatus">Or paste a puzzle config below</span>
+        </div>
+        <textarea id="importJsonTextarea" class="json-textarea" rows="12" placeholder='{"num_qubits": 1, "layers": 4, ...}'></textarea>
+        <div id="importError" class="inline-error" hidden></div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-ghost" data-close-modal="importModal">Cancel</button>
+        <button id="confirmImportBtn" class="btn btn-primary">Load Puzzle</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Save Puzzle Modal (Browser localStorage) -->
+  <div id="saveModal" class="modal-backdrop" hidden>
+    <div class="modal-card modal-sm" role="dialog" aria-modal="true" aria-labelledby="saveModalTitle">
+      <div class="modal-header">
+        <h3 id="saveModalTitle">Save Puzzle in Browser</h3>
+        <button class="btn btn-sm btn-ghost" data-close-modal="saveModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <label class="field-label" for="saveFilenameInput">Puzzle Name</label>
+        <input type="text" id="saveFilenameInput" class="text-input full-width" placeholder="my_puzzle.json">
+        <p class="muted small-note">Saved locally in your browser's <code>localStorage</code>. Use <strong>Export</strong> to download a CLI-compatible <code>.json</code> file.</p>
+        <div id="saveError" class="inline-error" hidden></div>
+        <div id="savedPuzzlesList" class="saved-list"></div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-ghost" data-close-modal="saveModal">Close</button>
+        <button id="confirmSaveBtn" class="btn btn-primary">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toastContainer" class="toast-container" aria-live="polite"></div>
+
+  <script src="./quantum-solver.js"></script>
+  <script src="./examples.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

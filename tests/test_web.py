@@ -123,6 +123,15 @@ class WebApiTest(unittest.TestCase):
         self.assertEqual(status_css, 200)
         self.assertIn(b".circuit-grid", body_css)
 
+        status_standalone, ctype_standalone, body_standalone = self._get("/standalone/")
+        self.assertEqual(status_standalone, 200)
+        self.assertIn("text/html", ctype_standalone)
+        self.assertIn(b"In-Browser JS", body_standalone)
+
+        status_engine, _, body_engine = self._get("/standalone/quantum-solver.js")
+        self.assertEqual(status_engine, 200)
+        self.assertIn(b"GateSequenceSolver", body_engine)
+
     def test_meta_and_example_loading(self) -> None:
         status, _, raw = self._get("/api/meta")
         self.assertEqual(status, 200)
