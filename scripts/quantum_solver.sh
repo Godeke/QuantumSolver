@@ -8,6 +8,7 @@ Usage: scripts/quantum_solver.sh <command> [args...]
 
 Commands:
   solver [solver args]   Run the CLI (arguments passed to quantum_solver.cli).
+  web [web args]         Launch the local web UI (arguments passed to quantum_solver.web).
   test [pytest args]     Run pytest inside the project virtual environment.
   setup                  Create the venv and install dependencies, then exit.
   help                   Show this message.
@@ -16,6 +17,7 @@ Examples:
   scripts/quantum_solver.sh setup
   scripts/quantum_solver.sh test
   scripts/quantum_solver.sh solver --config examples/bell_state.json
+  scripts/quantum_solver.sh web --port 8765
 EOF
 }
 
@@ -73,6 +75,11 @@ case "${COMMAND}" in
         activate_venv
         export PYTHONPATH="${REPO_ROOT}/src"
         python -m quantum_solver.cli "$@"
+        ;;
+    web)
+        activate_venv
+        export PYTHONPATH="${REPO_ROOT}/src"
+        python -m quantum_solver.web "$@"
         ;;
     test)
         activate_venv

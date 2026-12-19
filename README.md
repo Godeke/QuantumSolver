@@ -37,6 +37,35 @@ To run the tests, execute:
 scripts/quantum_solver.sh test
 ```
 
+## Web UI (Visual Puzzle Builder)
+
+For faster puzzle setup, launch the built-in zero-dependency local web UI:
+
+```bash
+scripts/quantum_solver.sh web
+```
+
+Or run directly with Python (no virtual environment required):
+
+```bash
+PYTHONPATH=src python -m quantum_solver.web --port 8765
+```
+
+On Windows PowerShell:
+
+```powershell
+$env:PYTHONPATH = "src"
+python -m quantum_solver.web --port 8765
+```
+
+Pass `--no-browser` if you don't want the browser opened automatically, or `--host` / `--port` to customise the bind address.
+
+### Web UI highlights
+
+- **Clickable circuit grid:** Select a gate from the palette (or press `H`, `X`, `Y`, `Z`, `S`, `Q` for `SX`, `T`, `I`, `C` for `CNOT`, `E` for eraser) and click cells to pin `fixed_gates` (right-click to clear). Click any layer header (`L1`, `L2`, …) to set `layer_gate_constraints` or insert/duplicate/delete layers while automatically shifting indices.
+- **Fast state setup:** Use one-click basis/Bell/GHZ/phase presets, Cartesian math expressions (e.g. `1/sqrt(2)`, `cos(pi/4)`), Polar `(r, θ°)` with quick phase chips, or an interactive Gate Builder to construct initial and target states.
+- **Solve & inspect in place:** Press `Ctrl+Enter` to run the solver with a configurable time limit, overlay solved gates directly onto the grid, scrub through intermediate quantum states, view the ASCII timeline, and import/export or save CLI-compatible JSON directly to `examples/`.
+
 ## Configuration schema
 
 - `num_qubits` (int): Number of qubits in the system.

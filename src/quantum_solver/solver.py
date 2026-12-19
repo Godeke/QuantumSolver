@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass
+import threading
+import time
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 from .gates import SUPPORTED_GATES, Gate, GateOperation
@@ -21,6 +23,7 @@ class SolverResult:
     final_state: QuantumState
     distance: float
     states: List[QuantumState]
+    timed_out: bool = False
 
     def as_gate_names(self) -> List[str]:
         return [op.describe() for op in self.sequence]
@@ -225,6 +228,8 @@ class GateSequenceSolver:
         target: QuantumState,
         *,
         max_layers: int,
+        timeout_seconds: Optional[float] = None,
+        cancel_event: Optional[threading.Event] = None,
     ) -> SolverResult:
         if start.num_qubits != self.num_qubits or target.num_qubits != self.num_qubits:
             raise ValueError("Solver and states disagree on qubit count.")
@@ -238,6 +243,9 @@ class GateSequenceSolver:
                 "A layer gate constraint is defined beyond the configured maximum number of layers."
             )
 
+        if timeout_seconds is not None and timeout_seconds <= 0:
+            raise ValueError("timeout_seconds must be positive when provided.")
+
         initial_distance = start.distance(target)
         if initial_distance <= self.tolerance and not self._fixed_layers:
             return SolverResult(
@@ -249,6 +257,12 @@ class GateSequenceSolver:
                 states=[],
             )
 
+        deadline = (
+            time.monotonic() + timeout_seconds if timeout_seconds is not None else None
+        )
+        timed_out = False
+        nodes_visited = 0
+
         frontier = deque([(start.amplitudes, [])])
         visited_layers: Dict[int, set[AmplitudeKey]] = {0: {self._state_key(start.amplitudes)}}
         best_state = start.copy()
@@ -256,6 +270,15 @@ class GateSequenceSolver:
         best_distance = initial_distance
 
         while frontier:
+            if (nodes_visited & 0xFF) == 0:
+                if cancel_event is not None and cancel_event.is_set():
+                    timed_out = True
+                    break
+                if deadline is not None and time.monotonic() >= deadline:
+                    timed_out = True
+                    break
+            nodes_visited += 1
+
             state_vector, sequence = frontier.popleft()
             depth = len(sequence)
             if depth >= max_layers:
@@ -302,4 +325,5 @@ class GateSequenceSolver:
             final_state=final_state,
             distance=best_distance,
             states=states,
+            timed_out=timed_out,
         )
