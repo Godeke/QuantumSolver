@@ -944,13 +944,15 @@
   function getSolvedOpsForStep(step) {
     if (!state.solution || !state.solution.result) return [];
     const res = state.solution.result;
-    if (Array.isArray(res.layers) && res.layers[step - 1]) {
-      return res.layers[step - 1];
+    if (Array.isArray(res.layers)) {
+      return res.layers[step - 1] || [];
     }
-    if (Array.isArray(res.steps) && res.steps[step - 1]) {
+    if (Array.isArray(res.steps)) {
       const s = res.steps[step - 1];
+      if (!s) return [];
       if (Array.isArray(s.operations)) return s.operations;
       if (s.operation) return [s.operation];
+      return [];
     }
     if (Array.isArray(res.sequence) && res.sequence[step - 1]) {
       return [res.sequence[step - 1]];
@@ -1418,13 +1420,13 @@
       reInput.addEventListener("change", () => {
         commit();
         if (!reInput.classList.contains("input-invalid")) {
-          renderStateCard(kind);
+          reInput.value = formatNum(getStateArray(kind)[idx][0], 6);
         }
       });
       imInput.addEventListener("change", () => {
         commit();
         if (!imInput.classList.contains("input-invalid")) {
-          renderStateCard(kind);
+          imInput.value = formatNum(getStateArray(kind)[idx][1], 6);
         }
       });
       reInput.addEventListener("input", commit);
@@ -1491,23 +1493,43 @@
 
       const probBox = createProbMini(re, im, norm);
 
-      const applyPolar = () => {
+      const applyPolar = (formatInputs = false) => {
+        let newR;
+        let newDeg;
+        let valid = true;
         try {
-          const newR = evalMathExpression(rInput.value);
-          const newDeg = evalMathExpression(degInput.value);
+          newR = evalMathExpression(rInput.value);
           rInput.classList.remove("input-invalid");
-          degInput.classList.remove("input-invalid");
-          const next = getStateArray(kind).map(([cr, ci]) => [cr, ci]);
-          next[idx] = polarDegToComplex(newR, newDeg);
-          state.builderOps[kind] = [];
-          setStateArray(kind, next);
         } catch {
           rInput.classList.add("input-invalid");
+          valid = false;
+        }
+        try {
+          newDeg = evalMathExpression(degInput.value);
+          degInput.classList.remove("input-invalid");
+        } catch {
+          degInput.classList.add("input-invalid");
+          valid = false;
+        }
+        if (valid) {
+          const next = getStateArray(kind).map(([cr, ci]) => [cr, ci]);
+          next[idx] = polarDegToComplex(newR, newDeg);
+          if (kind === "initial") state.initialState = next;
+          else state.targetState = next;
+          state.builderOps[kind] = [];
+          markModified();
+          updateStateCardProbsOnly(kind);
+          if (formatInputs) {
+            rInput.value = formatNum(newR, 5);
+            degInput.value = formatNum(newDeg, 2);
+          }
         }
       };
 
-      rInput.addEventListener("change", applyPolar);
-      degInput.addEventListener("change", applyPolar);
+      rInput.addEventListener("input", () => applyPolar(false));
+      degInput.addEventListener("input", () => applyPolar(false));
+      rInput.addEventListener("change", () => applyPolar(true));
+      degInput.addEventListener("change", () => applyPolar(true));
 
       row.append(label, rWrap, angleCol, probBox);
       table.appendChild(row);
