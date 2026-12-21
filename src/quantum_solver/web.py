@@ -105,12 +105,12 @@ def _resolve_example_path(examples_dir: Path, raw_name: str) -> Path:
         name = f"{name}.json"
     if not SAFE_EXAMPLE_NAME_RE.match(name):
         raise ValueError(
-            "Invalid puzzle filename. Use letters, numbers, '.', '_', or '-' ending with .json."
+            "Invalid circuit filename. Use letters, numbers, '.', '_', or '-' ending with .json."
         )
     resolved_dir = examples_dir.resolve()
     target = (resolved_dir / name).resolve()
     if target.parent != resolved_dir:
-        raise ValueError("Invalid puzzle filename path.")
+        raise ValueError("Invalid circuit filename path.")
     return target
 
 
@@ -420,7 +420,7 @@ class QuantumSolverRequestHandler(BaseHTTPRequestHandler):
         name = body.get("name")
         config = body.get("config")
         if not isinstance(name, str) or not name.strip():
-            self._send_error_json("A puzzle filename 'name' is required.", HTTPStatus.BAD_REQUEST)
+            self._send_error_json("A circuit filename 'name' is required.", HTTPStatus.BAD_REQUEST)
             return
         if not isinstance(config, dict):
             self._send_error_json("A valid 'config' object is required.", HTTPStatus.BAD_REQUEST)
@@ -465,7 +465,7 @@ def create_server(
 
 def build_argument_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Launch the local QuantumSolver web UI for rapid puzzle setup and solving."
+        description="Launch the local QuantumSolver web UI for exploring and solving quantum circuits."
     )
     parser.add_argument(
         "--host",
@@ -482,7 +482,7 @@ def build_argument_parser() -> argparse.ArgumentParser:
         "--examples-dir",
         type=Path,
         default=None,
-        help="Directory for loading and saving puzzle JSON files (default: ./examples).",
+        help="Directory for loading and saving circuit JSON files (default: ./examples).",
     )
     parser.add_argument(
         "--no-browser",

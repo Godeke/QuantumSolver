@@ -644,7 +644,7 @@
 
   function deleteLayerAt(position) {
     if (state.layers <= 1) {
-      showToast("Puzzle must have at least 1 layer.", "error");
+      showToast("Circuit must have at least 1 layer.", "error");
       return;
     }
     const nextFixed = new Map();
@@ -1844,7 +1844,7 @@
       state.solving = false;
       $("solveBtn").disabled = false;
       $("solveSpinner").hidden = true;
-      $("solveBtnLabel").textContent = "Solve Puzzle";
+      $("solveBtnLabel").textContent = "Solve for Gates";
     }
   }
 
@@ -1901,7 +1901,7 @@
         global_allowed_gates: ["H", "X", "Y", "Z", "S", "I"],
         tolerance: 1e-6,
       });
-      showToast("Started fresh puzzle");
+      showToast("Started fresh circuit");
     });
 
     // Qubits & Layers steppers
@@ -2103,16 +2103,16 @@
 
     // Copy & Export buttons
     $("copyJsonBtn").addEventListener("click", () =>
-      copyText(JSON.stringify(buildConfig(), null, 2), "puzzle config JSON")
+      copyText(JSON.stringify(buildConfig(), null, 2), "circuit config JSON")
     );
     $("copyConfigInlineBtn").addEventListener("click", () =>
-      copyText(JSON.stringify(buildConfig(), null, 2), "puzzle config JSON")
+      copyText(JSON.stringify(buildConfig(), null, 2), "circuit config JSON")
     );
     $("downloadJsonBtn").addEventListener("click", () =>
-      downloadJson(buildConfig(), state.currentExampleName || "quantum_puzzle.json")
+      downloadJson(buildConfig(), state.currentExampleName || "quantum_circuit.json")
     );
     $("downloadConfigInlineBtn").addEventListener("click", () =>
-      downloadJson(buildConfig(), state.currentExampleName || "quantum_puzzle.json")
+      downloadJson(buildConfig(), state.currentExampleName || "quantum_circuit.json")
     );
     $("copyTimelineBtn").addEventListener("click", () => {
       if (state.solution?.timeline) copyText(state.solution.timeline, "ASCII timeline");
@@ -2132,7 +2132,7 @@
     $("importBtn").addEventListener("click", () => {
       $("importError").hidden = true;
       $("importJsonTextarea").value = JSON.stringify(buildConfig(), null, 2);
-      $("fileUploadStatus").textContent = "Or paste a puzzle config below";
+      $("fileUploadStatus").textContent = "Or paste a circuit config below";
       $("importModal").hidden = false;
     });
 
@@ -2153,7 +2153,7 @@
         const parsed = JSON.parse($("importJsonTextarea").value);
         loadConfigObject(parsed, "");
         $("importModal").hidden = true;
-        showToast("Imported puzzle config", "success");
+        showToast("Imported circuit config", "success");
       } catch (err) {
         errBox.textContent = err.message;
         errBox.hidden = false;
@@ -2163,7 +2163,7 @@
     // Save to examples/ Modal
     $("saveExampleBtn").addEventListener("click", () => {
       $("saveError").hidden = true;
-      $("saveFilenameInput").value = state.currentExampleName || "my_puzzle.json";
+      $("saveFilenameInput").value = state.currentExampleName || "my_circuit.json";
       $("saveModal").hidden = false;
       $("saveFilenameInput").focus();
     });

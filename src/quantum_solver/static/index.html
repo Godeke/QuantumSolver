@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>QuantumSolver — Visual Puzzle Studio</title>
+  <title>QuantumSolver — Quantum Circuit Studio</title>
   <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
@@ -18,24 +18,24 @@
             <span class="engine-badge engine-badge-python" title="Solved via local Python backend">Python Server</span>
             <a href="/standalone/" class="engine-switch-link" title="Open the alternate pure-JS in-browser version for comparison">Switch to Browser JS</a>
           </div>
-          <p class="brand-sub">Visual Quantum Circuit Puzzle Builder</p>
+          <p class="brand-sub">Visual Quantum Circuit Explorer &amp; Solver</p>
         </div>
       </div>
 
       <div class="topbar-actions">
         <div class="control-group">
-          <label for="exampleSelect" class="sr-only">Load example puzzle</label>
-          <select id="exampleSelect" class="select-input" title="Load a puzzle from examples/">
+          <label for="exampleSelect" class="sr-only">Load example circuit</label>
+          <select id="exampleSelect" class="select-input" title="Load a circuit from examples/">
             <option value="">Load example…</option>
           </select>
-          <button id="newPuzzleBtn" class="btn btn-ghost" title="Start a fresh puzzle">New</button>
+          <button id="newPuzzleBtn" class="btn btn-ghost" title="Start a fresh circuit">New</button>
         </div>
 
         <div class="control-group">
           <button id="importBtn" class="btn btn-ghost" title="Import or paste JSON config">Import</button>
-          <button id="saveExampleBtn" class="btn btn-ghost" title="Save puzzle into examples/">Save</button>
+          <button id="saveExampleBtn" class="btn btn-ghost" title="Save circuit into examples/">Save</button>
           <button id="copyJsonBtn" class="btn btn-ghost" title="Copy CLI-compatible JSON config">Copy JSON</button>
-          <button id="downloadJsonBtn" class="btn btn-ghost" title="Download puzzle JSON file">Export</button>
+          <button id="downloadJsonBtn" class="btn btn-ghost" title="Download circuit JSON file">Export</button>
         </div>
 
         <div class="control-group solve-group">
@@ -50,7 +50,7 @@
           </label>
           <button id="solveBtn" class="btn btn-primary" title="Run solver (Ctrl+Enter)">
             <span class="solve-spinner" id="solveSpinner" hidden></span>
-            <span id="solveBtnLabel">Solve Puzzle</span>
+            <span id="solveBtnLabel">Solve for Gates</span>
             <kbd>Ctrl+↵</kbd>
           </button>
         </div>
@@ -59,7 +59,7 @@
 
     <main class="main-content">
       <!-- Row 1: Global Parameters & Allowed Gates -->
-      <section class="card params-bar" aria-label="Puzzle parameters">
+      <section class="card params-bar" aria-label="Circuit parameters">
         <div class="param-block">
           <span class="field-label">Qubits</span>
           <div class="stepper">
@@ -231,7 +231,7 @@
         <!-- Tab 1: Visual Step Inspector -->
         <div class="result-panel" id="panel-inspector">
           <div id="inspectorPlaceholder" class="empty-state">
-            Configure your initial &amp; target states, pin any fixed gates on the circuit grid, and press <strong>Solve Puzzle</strong> (or <kbd>Ctrl+Enter</kbd>).
+            Configure your initial &amp; target states, pin any fixed gates on the circuit grid, and press <strong>Solve for Gates</strong> (or <kbd>Ctrl+Enter</kbd>).
           </div>
           <div id="solutionDetails" hidden>
             <div class="solution-metrics">
@@ -283,7 +283,7 @@
           <div class="json-split">
             <div class="json-pane">
               <div class="panel-toolbar">
-                <strong>Puzzle Config JSON (CLI compatible)</strong>
+                <strong>Circuit Config JSON (CLI compatible)</strong>
                 <div>
                   <button id="copyConfigInlineBtn" class="btn btn-sm btn-ghost">Copy</button>
                   <button id="downloadConfigInlineBtn" class="btn btn-sm btn-ghost">Download</button>
@@ -311,21 +311,21 @@
   <div id="importModal" class="modal-backdrop" hidden>
     <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="importModalTitle">
       <div class="modal-header">
-        <h3 id="importModalTitle">Import Puzzle JSON</h3>
+        <h3 id="importModalTitle">Import Circuit JSON</h3>
         <button class="btn btn-sm btn-ghost" data-close-modal="importModal">✕</button>
       </div>
       <div class="modal-body">
         <div class="file-upload-row">
           <label for="jsonFileInput" class="btn btn-ghost">Choose .json file…</label>
           <input type="file" id="jsonFileInput" accept=".json,application/json" hidden>
-          <span class="muted" id="fileUploadStatus">Or paste a puzzle config below</span>
+          <span class="muted" id="fileUploadStatus">Or paste a circuit config below</span>
         </div>
         <textarea id="importJsonTextarea" class="json-textarea" rows="12" placeholder='{"num_qubits": 1, "layers": 4, ...}'></textarea>
         <div id="importError" class="inline-error" hidden></div>
       </div>
       <div class="modal-footer">
         <button class="btn btn-ghost" data-close-modal="importModal">Cancel</button>
-        <button id="confirmImportBtn" class="btn btn-primary">Load Puzzle</button>
+        <button id="confirmImportBtn" class="btn btn-primary">Load Circuit</button>
       </div>
     </div>
   </div>
@@ -334,12 +334,12 @@
   <div id="saveModal" class="modal-backdrop" hidden>
     <div class="modal-card modal-sm" role="dialog" aria-modal="true" aria-labelledby="saveModalTitle">
       <div class="modal-header">
-        <h3 id="saveModalTitle">Save Puzzle to examples/</h3>
+        <h3 id="saveModalTitle">Save Circuit to examples/</h3>
         <button class="btn btn-sm btn-ghost" data-close-modal="saveModal">✕</button>
       </div>
       <div class="modal-body">
         <label class="field-label" for="saveFilenameInput">Filename</label>
-        <input type="text" id="saveFilenameInput" class="text-input full-width" placeholder="my_puzzle.json">
+        <input type="text" id="saveFilenameInput" class="text-input full-width" placeholder="my_circuit.json">
         <p class="muted small-note">Saved directly into your project's <code>examples/</code> directory using the CLI JSON format.</p>
         <div id="saveError" class="inline-error" hidden></div>
       </div>

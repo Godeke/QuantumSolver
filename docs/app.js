@@ -2,7 +2,8 @@
   "use strict";
 
   const QS = window.QuantumSolver;
-  const STORAGE_KEY = "quantum_solver_saved_puzzles_v1";
+  const STORAGE_KEY = "quantum_solver_saved_circuits_v1";
+  const LEGACY_STORAGE_KEY = "quantum_solver_saved_puzzles_v1";
 
   const GATE_COLORS = {
     H: "var(--gate-H)",
@@ -56,10 +57,16 @@
   // --- LocalStorage & URL Share Helpers ---
   function loadSavedPuzzles() {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return {};
-      const parsed = JSON.parse(raw);
-      return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+      const merged = {};
+      for (const key of [LEGACY_STORAGE_KEY, STORAGE_KEY]) {
+        const raw = localStorage.getItem(key);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          Object.assign(merged, parsed);
+        }
+      }
+      return merged;
     } catch {
       return {};
     }
@@ -81,12 +88,15 @@
       binary += String.fromCharCode(bytes[i]);
     }
     const b64 = btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-    return `#puzzle=${b64}`;
+    return `#circuit=${b64}`;
   }
 
   function decodePuzzleFromHash(hash) {
-    if (!hash || !hash.startsWith("#puzzle=")) return null;
-    const raw = hash.slice("#puzzle=".length).replace(/-/g, "+").replace(/_/g, "/");
+    let prefix = null;
+    if (hash && hash.startsWith("#circuit=")) prefix = "#circuit=";
+    else if (hash && hash.startsWith("#puzzle=")) prefix = "#puzzle=";
+    if (!prefix) return null;
+    const raw = hash.slice(prefix.length).replace(/-/g, "+").replace(/_/g, "/");
     const padded = raw + "=".repeat((4 - (raw.length % 4)) % 4);
     const binary = atob(padded);
     const bytes = new Uint8Array(binary.length);
@@ -681,7 +691,7 @@
 
   function deleteLayerAt(position) {
     if (state.layers <= 1) {
-      showToast("Puzzle must have at least 1 layer.", "error");
+      showToast("Circuit must have at least 1 layer.", "error");
       return;
     }
     const nextFixed = new Map();
@@ -786,7 +796,7 @@
   function renderExamplesDropdown() {
     const select = $("exampleSelect");
     const currentVal = state.currentExampleName;
-    select.innerHTML = `<option value="">Load puzzle…</option>`;
+    select.innerHTML = `<option value="">Load circuit…</option>`;
 
     if (state.builtinExamples.length > 0) {
       const group = document.createElement("optgroup");
@@ -1888,7 +1898,7 @@
     $("solveBtn").disabled = solving;
     $("solveSpinner").hidden = !solving;
     $("cancelSolveBtn").hidden = !solving || !state.activeWorker;
-    $("solveBtnLabel").textContent = solving ? progressText || "Solving…" : "Solve Puzzle";
+    $("solveBtnLabel").textContent = solving ? progressText || "Solving…" : "Solve for Gates";
   }
 
   function finishSolveSuccess(data) {
@@ -2014,7 +2024,7 @@
   }
 
   function downloadJson(obj, filename) {
-    const cleanName = filename.replace(/^(builtin|saved):/, "") || "quantum_puzzle.json";
+    const cleanName = filename.replace(/^(builtin|saved):/, "") || "quantum_circuit.json";
     const finalName = cleanName.endsWith(".json") ? cleanName : `${cleanName}.json`;
     const blob = new Blob([JSON.stringify(obj, null, 2) + "\n"], {
       type: "application/json",
@@ -2059,7 +2069,7 @@
         },
         ""
       );
-      showToast("Started fresh puzzle");
+      showToast("Started fresh circuit");
     });
 
     $("shareLinkBtn").addEventListener("click", () => {
@@ -2068,7 +2078,7 @@
       if (window.history && typeof window.history.replaceState === "function") {
         window.history.replaceState(null, "", hash);
       }
-      copyText(url, "shareable puzzle link");
+      copyText(url, "shareable circuit link");
     });
 
     // Qubits & Layers steppers
@@ -2263,16 +2273,16 @@
     });
 
     $("copyJsonBtn").addEventListener("click", () =>
-      copyText(JSON.stringify(buildConfig(), null, 2), "puzzle config JSON")
+      copyText(JSON.stringify(buildConfig(), null, 2), "circuit config JSON")
     );
     $("copyConfigInlineBtn").addEventListener("click", () =>
-      copyText(JSON.stringify(buildConfig(), null, 2), "puzzle config JSON")
+      copyText(JSON.stringify(buildConfig(), null, 2), "circuit config JSON")
     );
     $("downloadJsonBtn").addEventListener("click", () =>
-      downloadJson(buildConfig(), state.currentExampleName || "quantum_puzzle.json")
+      downloadJson(buildConfig(), state.currentExampleName || "quantum_circuit.json")
     );
     $("downloadConfigInlineBtn").addEventListener("click", () =>
-      downloadJson(buildConfig(), state.currentExampleName || "quantum_puzzle.json")
+      downloadJson(buildConfig(), state.currentExampleName || "quantum_circuit.json")
     );
     $("copyTimelineBtn").addEventListener("click", () => {
       if (state.solution?.timeline) copyText(state.solution.timeline, "ASCII timeline");
@@ -2292,7 +2302,7 @@
     $("importBtn").addEventListener("click", () => {
       $("importError").hidden = true;
       $("importJsonTextarea").value = JSON.stringify(buildConfig(), null, 2);
-      $("fileUploadStatus").textContent = "Or paste a puzzle config below";
+      $("fileUploadStatus").textContent = "Or paste a circuit config below";
       $("importModal").hidden = false;
     });
 
@@ -2314,7 +2324,7 @@
         QS.parseConfig(parsed);
         loadConfigObject(parsed, "");
         $("importModal").hidden = true;
-        showToast("Imported puzzle config", "success");
+        showToast("Imported circuit config", "success");
       } catch (err) {
         errBox.textContent = err.message;
         errBox.hidden = false;
@@ -2324,7 +2334,7 @@
     // Save Modal (Browser localStorage)
     $("saveExampleBtn").addEventListener("click", () => {
       $("saveError").hidden = true;
-      const defaultName = state.currentExampleName.replace(/^(builtin|saved):/, "") || "my_puzzle.json";
+      const defaultName = state.currentExampleName.replace(/^(builtin|saved):/, "") || "my_circuit.json";
       $("saveFilenameInput").value = defaultName;
       renderSavedPuzzlesList();
       $("saveModal").hidden = false;
@@ -2336,7 +2346,7 @@
       errBox.hidden = true;
       let name = $("saveFilenameInput").value.trim();
       if (!name) {
-        errBox.textContent = "Please enter a puzzle name.";
+        errBox.textContent = "Please enter a circuit name.";
         errBox.hidden = false;
         return;
       }
@@ -2431,18 +2441,21 @@
 
     bindEvents();
 
-    // Check for shared puzzle in URL hash first
+    // Check for shared circuit in URL hash first
     let loadedFromHash = false;
-    if (window.location.hash && window.location.hash.startsWith("#puzzle=")) {
+    if (
+      window.location.hash &&
+      (window.location.hash.startsWith("#circuit=") || window.location.hash.startsWith("#puzzle="))
+    ) {
       try {
         const shared = decodePuzzleFromHash(window.location.hash);
         if (shared) {
           loadConfigObject(shared, "");
           loadedFromHash = true;
-          showToast("Loaded puzzle from share link", "success");
+          showToast("Loaded circuit from share link", "success");
         }
       } catch {
-        showToast("Could not decode puzzle from URL hash.", "error");
+        showToast("Could not decode circuit from URL hash.", "error");
       }
     }
 
