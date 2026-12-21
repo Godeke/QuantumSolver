@@ -7,7 +7,7 @@ import threading
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from .gates import GateOperation, SUPPORTED_GATES
-from .solver import GateSequenceSolver, SolverResult
+from .solver import GateSequenceSolver, LayerOperations, SolverResult
 from .state import QuantumState
 
 
@@ -20,11 +20,12 @@ class PuzzleConfig:
     initial_state: QuantumState
     target_state: QuantumState
     allowed_gates: Optional[List[str]]
-    fixed_gates: Dict[int, GateOperation]
+    fixed_gates: Dict[int, LayerOperations]
     layer_gate_constraints: Dict[int, List[str]]
     global_allowed_gates: Optional[List[str]]
     tolerance: float = 1e-6
     output_path: Optional[str] = None
+    parallel_layers: bool = True
 
 
 def parse_amplitudes(raw: Any, label: str) -> QuantumState:
@@ -82,13 +83,14 @@ def parse_operation(raw: object, *, num_qubits: int, context: str) -> GateOperat
     return GateOperation(gate=SUPPORTED_GATES[gate_name], targets=targets)
 
 
-def parse_fixed_gates(raw: object, *, num_qubits: int) -> Dict[int, GateOperation]:
+def parse_fixed_gates(raw: object, *, num_qubits: int) -> Dict[int, LayerOperations]:
     if raw is None:
         return {}
     if not isinstance(raw, list):
         raise ValueError("Configuration field 'fixed_gates' must be a list.")
 
-    fixed_operations: Dict[int, GateOperation] = {}
+    grouped: Dict[int, List[GateOperation]] = {}
+    used_qubits_by_layer: Dict[int, set[int]] = {}
     for index, item in enumerate(raw, start=1):
         if not isinstance(item, dict):
             raise ValueError(
@@ -106,13 +108,20 @@ def parse_fixed_gates(raw: object, *, num_qubits: int) -> Dict[int, GateOperatio
             raise ValueError(f"Fixed gate step must be positive; received {step}.")
         layer_index = step - 1
 
-        if layer_index in fixed_operations:
-            raise ValueError(f"Multiple fixed gates defined for step {step}.")
-
         operation = parse_operation(item, num_qubits=num_qubits, context=f"Fixed gate at step {step}")
-        fixed_operations[layer_index] = operation
+        used = used_qubits_by_layer.setdefault(layer_index, set())
+        for target in operation.targets:
+            if target in used:
+                raise ValueError(
+                    f"Multiple fixed gates target qubit {target} at step {step}."
+                )
+            used.add(target)
+        grouped.setdefault(layer_index, []).append(operation)
 
-    return fixed_operations
+    return {
+        layer_idx: tuple(sorted(ops, key=lambda op: min(op.targets)))
+        for layer_idx, ops in grouped.items()
+    }
 
 
 def parse_layer_gate_constraints(raw: object) -> Dict[int, List[str]]:
@@ -218,9 +227,10 @@ def parse_config(
         and allowed_gates is not None
     ):
         extra_gates: List[str] = []
-        for op in fixed_gates.values():
-            if op.gate.name not in allowed_gates and op.gate.name not in extra_gates:
-                extra_gates.append(op.gate.name)
+        for ops in fixed_gates.values():
+            for op in ops:
+                if op.gate.name not in allowed_gates and op.gate.name not in extra_gates:
+                    extra_gates.append(op.gate.name)
         for gate_list in layer_gate_constraints.values():
             for gate_name in gate_list:
                 if gate_name not in allowed_gates and gate_name not in extra_gates:
@@ -234,6 +244,10 @@ def parse_config(
         raise ValueError("Configuration field 'tolerance' must be a number.") from exc
     if tolerance < 0:
         raise ValueError("Configuration field 'tolerance' must be non-negative.")
+
+    parallel_raw = raw.get("parallel_layers", True)
+    if not isinstance(parallel_raw, bool):
+        raise ValueError("Configuration field 'parallel_layers' must be a boolean.")
 
     output_path_raw = raw.get("output_path")
     output_path = str(output_path_raw) if output_path_raw is not None else None
@@ -249,6 +263,7 @@ def parse_config(
         global_allowed_gates=global_layer_gates,
         tolerance=tolerance,
         output_path=output_path,
+        parallel_layers=parallel_raw,
     )
 
 
@@ -260,6 +275,7 @@ def build_solver(config: PuzzleConfig) -> GateSequenceSolver:
         fixed_operations=config.fixed_gates,
         layer_gate_allowlists=config.layer_gate_constraints,
         default_layer_gate_allowlist=config.global_allowed_gates,
+        parallel_layers=config.parallel_layers,
     )
 
 

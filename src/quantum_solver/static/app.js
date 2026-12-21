@@ -33,8 +33,9 @@
     numQubits: 1,
     layers: 6,
     tolerance: 1e-6,
+    parallelLayers: true,
     globalGates: new Set(["H", "X", "Y", "Z", "S", "I"]),
-    fixedGates: new Map(), // 1-based step -> { gate, targets }
+    fixedGates: new Map(), // 1-based step -> Array<{ gate, targets }>
     layerConstraints: new Map(), // 1-based step -> Set<string>
     initialState: [[1, 0], [0, 0]],
     targetState: [[SQRT_HALF, 0], [SQRT_HALF, 0]],
@@ -341,12 +342,14 @@
     const fixedList = [];
     for (const step of [...state.fixedGates.keys()].sort((a, b) => a - b)) {
       if (step < 1 || step > state.layers) continue;
-      const op = state.fixedGates.get(step);
-      fixedList.push({
-        step,
-        gate: op.gate,
-        targets: [...op.targets],
-      });
+      const ops = state.fixedGates.get(step) || [];
+      for (const op of ops) {
+        fixedList.push({
+          step,
+          gate: op.gate,
+          targets: [...op.targets],
+        });
+      }
     }
 
     const constraintsList = [];
@@ -396,6 +399,9 @@
     }
 
     config.tolerance = state.tolerance;
+    if (!state.parallelLayers) {
+      config.parallel_layers = false;
+    }
     return config;
   }
 
@@ -453,7 +459,14 @@
         const step = Number(item.step ?? item.layer);
         if (!Number.isInteger(step) || step < 1 || step > layers) continue;
         if (!validGateNames.has(item.gate) || !Array.isArray(item.targets)) continue;
-        fixedGates.set(step, { gate: item.gate, targets: item.targets.map(Number) });
+        const targets = item.targets.map(Number);
+        const existing = fixedGates.get(step) || [];
+        const filtered = existing.filter(
+          (op) => !op.targets.some((q) => targets.includes(q))
+        );
+        filtered.push({ gate: item.gate, targets });
+        filtered.sort((a, b) => Math.min(...a.targets) - Math.min(...b.targets));
+        fixedGates.set(step, filtered);
       }
     }
 
@@ -471,6 +484,7 @@
     state.numQubits = numQubits;
     state.layers = layers;
     state.tolerance = Number.isFinite(Number(raw.tolerance)) ? Number(raw.tolerance) : 1e-6;
+    state.parallelLayers = raw.parallel_layers === undefined ? true : Boolean(raw.parallel_layers);
     state.initialState = initialState;
     state.targetState = targetState;
     state.globalGates = globalGates;
@@ -539,11 +553,13 @@
       }
     }
 
-    for (const [step, op] of [...state.fixedGates.entries()]) {
-      const gateDef = state.gates.find((g) => g.name === op.gate);
-      if (!gateDef || gateDef.num_qubits > clamped || op.targets.some((q) => q >= clamped)) {
-        state.fixedGates.delete(step);
-      }
+    for (const [step, ops] of [...state.fixedGates.entries()]) {
+      const kept = ops.filter((op) => {
+        const gateDef = state.gates.find((g) => g.name === op.gate);
+        return gateDef && gateDef.num_qubits <= clamped && !op.targets.some((q) => q >= clamped);
+      });
+      if (kept.length > 0) state.fixedGates.set(step, kept);
+      else state.fixedGates.delete(step);
     }
     for (const [step, set] of [...state.layerConstraints.entries()]) {
       if (set.size === 0) state.layerConstraints.delete(step);
@@ -609,11 +625,11 @@
     const origFixed = state.fixedGates.get(position);
     const origConstraint = state.layerConstraints.get(position);
     insertLayerAt(position + 1);
-    if (origFixed) {
-      state.fixedGates.set(position + 1, {
-        gate: origFixed.gate,
-        targets: [...origFixed.targets],
-      });
+    if (origFixed && origFixed.length > 0) {
+      state.fixedGates.set(
+        position + 1,
+        origFixed.map((op) => ({ gate: op.gate, targets: [...op.targets] }))
+      );
     }
     if (origConstraint) {
       state.layerConstraints.set(position + 1, new Set(origConstraint));
@@ -628,9 +644,9 @@
       return;
     }
     const nextFixed = new Map();
-    for (const [step, op] of state.fixedGates.entries()) {
+    for (const [step, ops] of state.fixedGates.entries()) {
       if (step === position) continue;
-      nextFixed.set(step > position ? step - 1 : step, op);
+      nextFixed.set(step > position ? step - 1 : step, ops);
     }
     const nextConstraints = new Map();
     for (const [step, set] of state.layerConstraints.entries()) {
@@ -647,7 +663,16 @@
   }
 
   function pinFixedGate(step, gateName, targets) {
-    state.fixedGates.set(step, { gate: gateName, targets });
+    const existing = state.fixedGates.get(step) || [];
+    let nextOps;
+    if (state.parallelLayers) {
+      nextOps = existing.filter((op) => !op.targets.some((q) => targets.includes(q)));
+      nextOps.push({ gate: gateName, targets: [...targets] });
+      nextOps.sort((a, b) => Math.min(...a.targets) - Math.min(...b.targets));
+    } else {
+      nextOps = [{ gate: gateName, targets: [...targets] }];
+    }
+    state.fixedGates.set(step, nextOps);
     // Keep any existing layer-specific constraint compatible with the pinned gate.
     const constraint = state.layerConstraints.get(step);
     if (constraint && !constraint.has(gateName)) {
@@ -658,9 +683,13 @@
     renderLayerInspector();
   }
 
-  function clearFixedGate(step) {
-    if (!state.fixedGates.has(step)) return;
-    state.fixedGates.delete(step);
+  function clearFixedGateAtQubit(step, qubit) {
+    const existing = state.fixedGates.get(step);
+    if (!existing || existing.length === 0) return;
+    const kept = existing.filter((op) => !op.targets.includes(qubit));
+    if (kept.length === existing.length) return;
+    if (kept.length > 0) state.fixedGates.set(step, kept);
+    else state.fixedGates.delete(step);
     markModified();
     renderCircuitGrid();
     renderLayerInspector();
@@ -685,6 +714,7 @@
     $("numQubitsInput").value = state.numQubits;
     $("layersInput").value = state.layers;
     $("toleranceInput").value = String(state.tolerance);
+    $("parallelLayersCheck").checked = state.parallelLayers;
 
     renderExamplesDropdown();
     renderGlobalGatesBar();
@@ -699,7 +729,8 @@
   }
 
   function renderSummaryBadges() {
-    const fixedCount = state.fixedGates.size;
+    let fixedCount = 0;
+    for (const ops of state.fixedGates.values()) fixedCount += ops.length;
     const constraintCount = state.layerConstraints.size;
     $("circuitSummaryBadge").textContent = `${fixedCount} fixed · ${constraintCount} layer constraint${constraintCount === 1 ? "" : "s"}`;
     $("staleSolutionBadge").hidden = !(state.solution && state.solutionStale);
@@ -762,7 +793,9 @@
       btn.className = `tool-btn${state.activeTool === gate.name ? " active" : ""}`;
       btn.style.setProperty("--gate-color", GATE_COLORS[gate.name] || "var(--accent)");
       btn.textContent = gate.name;
-      btn.title = `${gate.description} (click cell to pin)`;
+      btn.title = disabled
+        ? `${gate.name} requires at least ${gate.num_qubits} qubits`
+        : `${gate.description} (click cell to pin)`;
       btn.disabled = disabled;
       btn.addEventListener("click", () => {
         state.activeTool = gate.name;
@@ -798,11 +831,33 @@
     }
   }
 
-  function getSolvedOpForStep(step) {
-    if (!state.solution || !state.solution.result || !Array.isArray(state.solution.result.sequence)) {
-      return null;
+  function getSolvedOpsForStep(step) {
+    if (!state.solution || !state.solution.result) return [];
+    const res = state.solution.result;
+    if (Array.isArray(res.layers) && res.layers[step - 1]) {
+      return res.layers[step - 1];
     }
-    return state.solution.result.sequence[step - 1] || null;
+    if (Array.isArray(res.steps) && res.steps[step - 1]) {
+      const s = res.steps[step - 1];
+      if (Array.isArray(s.operations)) return s.operations;
+      if (s.operation) return [s.operation];
+    }
+    if (Array.isArray(res.sequence) && res.sequence[step - 1]) {
+      return [res.sequence[step - 1]];
+    }
+    return [];
+  }
+
+  function describeOp(op) {
+    return op.gate === "CNOT"
+      ? `CNOT q${op.targets[0]}→q${op.targets[1]}`
+      : `${op.gate} q${op.targets[0]}`;
+  }
+
+  function describeOpCompact(op) {
+    return op.gate === "CNOT"
+      ? `CX(${op.targets[0]}→${op.targets[1]})`
+      : `${op.gate}(q${op.targets[0]})`;
   }
 
   function renderCircuitGrid() {
@@ -832,12 +887,15 @@
       const meta = document.createElement("div");
       meta.className = "layer-header-meta";
 
-      if (state.fixedGates.has(step)) {
+      const fixedOpsForStep = state.fixedGates.get(step) || [];
+      const solvedOpsForStep = getSolvedOpsForStep(step);
+      if (fixedOpsForStep.length > 0) {
         const tag = document.createElement("span");
         tag.className = "layer-tag layer-tag-fixed";
-        tag.textContent = "PIN";
+        tag.textContent = fixedOpsForStep.length > 1 ? `PIN×${fixedOpsForStep.length}` : "PIN";
         meta.appendChild(tag);
-      } else if (getSolvedOpForStep(step)) {
+      }
+      if (solvedOpsForStep.length > fixedOpsForStep.length) {
         const tag = document.createElement("span");
         tag.className = "layer-tag layer-tag-solved";
         tag.textContent = "SOL";
@@ -886,25 +944,35 @@
         cell.dataset.step = String(step);
         cell.dataset.qubit = String(q);
 
-        const fixedOp = state.fixedGates.get(step);
-        const solvedOp = !fixedOp ? getSolvedOpForStep(step) : null;
-        const displayOp = fixedOp || solvedOp;
-        const isFixed = Boolean(fixedOp);
+        const fixedOps = state.fixedGates.get(step) || [];
+        const solvedOps = getSolvedOpsForStep(step);
+        const fixedQubits = new Set();
+        for (const op of fixedOps) {
+          for (const t of op.targets) fixedQubits.add(t);
+        }
+        const extraSolvedOps = solvedOps.filter(
+          (op) => !op.targets.some((t) => fixedQubits.has(t))
+        );
 
         if (isPendingCtrl) {
           const pill = document.createElement("span");
           pill.className = "cnot-pending-pill";
           pill.textContent = "CTRL";
           cell.appendChild(pill);
-        } else if (displayOp) {
-          renderOpInCell(cell, displayOp, q, isFixed, state.solutionStale);
+        } else {
+          for (const op of fixedOps) {
+            renderOpInCell(cell, op, q, true, state.solutionStale);
+          }
+          for (const op of extraSolvedOps) {
+            renderOpInCell(cell, op, q, false, state.solutionStale);
+          }
         }
 
         cell.addEventListener("click", () => handleCellClick(step, q));
         cell.addEventListener("contextmenu", (ev) => {
           ev.preventDefault();
           state.pendingCnot = null;
-          clearFixedGate(step);
+          clearFixedGateAtQubit(step, q);
         });
         grid.appendChild(cell);
       }
@@ -959,7 +1027,7 @@
   function handleCellClick(step, qubit) {
     if (state.activeTool === "ERASE") {
       state.pendingCnot = null;
-      clearFixedGate(step);
+      clearFixedGateAtQubit(step, qubit);
       return;
     }
 
@@ -988,14 +1056,15 @@
     }
 
     state.pendingCnot = null;
-    const existing = state.fixedGates.get(step);
-    if (
-      existing &&
-      existing.gate === state.activeTool &&
-      existing.targets.length === 1 &&
-      existing.targets[0] === qubit
-    ) {
-      clearFixedGate(step);
+    const existingList = state.fixedGates.get(step) || [];
+    const sameGateHere = existingList.find(
+      (op) =>
+        op.gate === state.activeTool &&
+        op.targets.length === 1 &&
+        op.targets[0] === qubit
+    );
+    if (sameGateHere) {
+      clearFixedGateAtQubit(step, qubit);
       return;
     }
     pinFixedGate(step, state.activeTool, [qubit]);
@@ -1016,20 +1085,16 @@
     contentEl.hidden = false;
 
     $("inspectorStepTitle").textContent = `Layer ${step}`;
-    const fixed = state.fixedGates.get(step);
+    const fixedOps = state.fixedGates.get(step) || [];
     const customSet = state.layerConstraints.get(step);
 
     const statusParts = [];
-    if (fixed) {
-      const desc =
-        fixed.gate === "CNOT"
-          ? `CNOT q${fixed.targets[0]}→q${fixed.targets[1]}`
-          : `${fixed.gate} q${fixed.targets[0]}`;
-      statusParts.push(`Fixed: ${desc}`);
+    if (fixedOps.length > 0) {
+      statusParts.push(`Fixed: ${fixedOps.map(describeOp).join(", ")}`);
     }
     if (customSet) {
       statusParts.push(`Custom allowlist (${customSet.size})`);
-    } else if (!fixed) {
+    } else if (fixedOps.length === 0) {
       statusParts.push("Uses global gates");
     }
     $("inspectorStepStatus").textContent = statusParts.join(" · ");
@@ -1044,7 +1109,7 @@
             return def && def.num_qubits <= state.numQubits;
           })
         );
-        if (fixed) initSet.add(fixed.gate);
+        for (const op of fixedOps) initSet.add(op.gate);
         if (initSet.size === 0) initSet.add("H");
         state.layerConstraints.set(step, initSet);
       } else {
@@ -1071,7 +1136,7 @@
         const set = state.layerConstraints.get(step);
         if (!set) return;
         if (set.has(gate.name)) {
-          if (fixed && fixed.gate === gate.name) {
+          if (fixedOps.some((op) => op.gate === gate.name)) {
             showToast(`Layer ${step} has a fixed ${gate.name} gate; remove the fixed gate first.`, "error");
             return;
           }
@@ -1607,11 +1672,12 @@
     if (state.inspectedStep === 0) {
       $("stepReadout").textContent = `Step 0 · Initial state`;
     } else {
-      const op = currentEntry.operation;
-      const opText =
-        op.gate === "CNOT"
-          ? `CNOT q${op.targets[0]}→q${op.targets[1]}`
-          : `${op.gate} q${op.targets[0]}`;
+      const ops = Array.isArray(currentEntry.operations)
+        ? currentEntry.operations
+        : currentEntry.operation
+        ? [currentEntry.operation]
+        : [];
+      const opText = ops.map(describeOp).join(", ");
       const dist = stateDistance(currentStateObj.amplitudes, state.solution.target_state.amplitudes);
       $("stepReadout").textContent = `Step ${state.inspectedStep} · ${opText} · dist=${dist.toExponential(2)}`;
     }
@@ -1634,11 +1700,12 @@
 
     addPill(0, "Init");
     steps.forEach((s, idx) => {
-      const op = s.operation;
-      const label =
-        op.gate === "CNOT"
-          ? `L${idx + 1}: CX(${op.targets[0]}→${op.targets[1]})`
-          : `L${idx + 1}: ${op.gate}(q${op.targets[0]})`;
+      const ops = Array.isArray(s.operations)
+        ? s.operations
+        : s.operation
+        ? [s.operation]
+        : [];
+      const label = `L${idx + 1}: ${ops.map(describeOpCompact).join(", ")}`;
       addPill(idx + 1, label);
     });
 
@@ -1806,21 +1873,33 @@
       }
     });
 
+    $("parallelLayersCheck").addEventListener("change", (ev) => {
+      state.parallelLayers = ev.target.checked;
+      if (!state.parallelLayers) {
+        for (const [step, ops] of state.fixedGates.entries()) {
+          if (ops.length > 1) {
+            state.fixedGates.set(step, [ops[0]]);
+          }
+        }
+      }
+      markModified();
+      renderAll();
+    });
+
     // Gate presets
     document.querySelectorAll("[data-gate-preset]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const preset = btn.dataset.gatePreset;
+        if (preset === "bell" && state.numQubits < 2) {
+          setNumQubits(2);
+          showToast("Switched to 2 qubits for H+CNOT", "info");
+        }
         const valid = new Set(validGatesForCurrentQubits().map((g) => g.name));
         let chosen;
         if (preset === "all") chosen = [...valid];
         else if (preset === "clifford") chosen = ["H", "S", "X", "Y", "Z", "I", "CNOT"].filter((g) => valid.has(g));
         else if (preset === "pauli-h") chosen = ["H", "X", "Y", "Z", "I"].filter((g) => valid.has(g));
-        else if (preset === "bell") {
-          chosen = ["H", "CNOT"].filter((g) => valid.has(g));
-          if (state.numQubits < 2) {
-            showToast("CNOT requires 2+ qubits — enabled H.", "info");
-          }
-        }
+        else if (preset === "bell") chosen = ["H", "CNOT"].filter((g) => valid.has(g));
         state.globalGates = new Set(chosen);
         markModified();
         renderGlobalGatesBar();
@@ -1908,7 +1987,12 @@
 
     $("targetFromFixedBtn").addEventListener("click", async () => {
       const steps = [...state.fixedGates.keys()].sort((a, b) => a - b);
-      const operations = steps.map((step) => state.fixedGates.get(step));
+      const operations = [];
+      for (const step of steps) {
+        for (const op of state.fixedGates.get(step) || []) {
+          operations.push(op);
+        }
+      }
       try {
         const resp = await apiPost("/api/simulate", {
           num_qubits: state.numQubits,
@@ -1949,17 +2033,24 @@
     });
 
     $("pinSolutionBtn").addEventListener("click", () => {
-      if (!state.solution || !state.solution.result.sequence) return;
+      if (!state.solution || !state.solution.result) return;
+      const res = state.solution.result;
+      const layersList = Array.isArray(res.layers)
+        ? res.layers
+        : (res.sequence || []).map((op) => [op]);
       state.fixedGates.clear();
-      state.solution.result.sequence.forEach((op, idx) => {
-        if (idx + 1 <= state.layers) {
-          state.fixedGates.set(idx + 1, { gate: op.gate, targets: [...op.targets] });
+      layersList.forEach((layerOps, idx) => {
+        if (idx + 1 <= state.layers && layerOps.length > 0) {
+          state.fixedGates.set(
+            idx + 1,
+            layerOps.map((op) => ({ gate: op.gate, targets: [...op.targets] }))
+          );
         }
       });
       markModified();
       renderCircuitGrid();
       renderLayerInspector();
-      showToast("Pinned solved sequence to Fixed Gates", "success");
+      showToast("Pinned solved layers to Fixed Gates", "success");
     });
 
     // Copy & Export buttons

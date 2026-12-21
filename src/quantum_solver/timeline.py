@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import List, Sequence
+from typing import List, Optional, Sequence, Union
 
 from .gates import GateOperation
 from .state import QuantumState
@@ -29,25 +29,35 @@ def format_state(state: QuantumState, *, precision: int = 6) -> List[str]:
     return lines
 
 
-def _render_layer_lines(operation: GateOperation, num_qubits: int, width: int = 7) -> List[str]:
+def _render_layer_lines(
+    operations: Union[GateOperation, Sequence[GateOperation]], num_qubits: int, width: int = 7
+) -> List[str]:
+    ops = (operations,) if isinstance(operations, GateOperation) else tuple(operations)
     center = width // 2
     wires: List[List[str]] = [["─"] * width for _ in range(num_qubits)]
 
-    if operation.gate.num_qubits == 1:
-        target = operation.targets[0]
-        symbol = operation.gate.name[:1] or "?"
-        wires[target][center] = symbol
-    elif operation.gate.name.upper() == "CNOT":
-        control, target = operation.targets
-        top, bottom = sorted((control, target))
-        wires[control][center] = "●"
-        wires[target][center] = "X"
-        for idx in range(top + 1, bottom):
-            wires[idx][center] = "│"
-    else:
-        symbol = operation.gate.name[:1] or "?"
-        for qubit in operation.targets:
-            wires[qubit][center] = symbol
+    # Draw CNOT vertical connectors first so gate symbols sit on top if needed
+    for operation in ops:
+        if operation.gate.num_qubits == 2 and operation.gate.name.upper() == "CNOT":
+            control, target = operation.targets
+            top, bottom = sorted((control, target))
+            for idx in range(top + 1, bottom):
+                if wires[idx][center] == "─":
+                    wires[idx][center] = "│"
+
+    for operation in ops:
+        if operation.gate.num_qubits == 1:
+            target = operation.targets[0]
+            symbol = operation.gate.name[:1] or "?"
+            wires[target][center] = symbol
+        elif operation.gate.name.upper() == "CNOT":
+            control, target = operation.targets
+            wires[control][center] = "●"
+            wires[target][center] = "X"
+        else:
+            symbol = operation.gate.name[:1] or "?"
+            for qubit in operation.targets:
+                wires[qubit][center] = symbol
 
     return [f"q{idx} " + "".join(chars) for idx, chars in enumerate(wires)]
 
@@ -59,13 +69,20 @@ def render_timeline(
     intermediate_states: Sequence[QuantumState],
     final_state: QuantumState,
     precision: int = 6,
+    layer_operations: Optional[Sequence[Sequence[GateOperation]]] = None,
 ) -> str:
     lines: List[str] = []
     lines.append("Initial state:")
     lines.extend(format_state(start, precision=precision))
     lines.append("")
 
-    if not operations:
+    layers: List[Sequence[GateOperation]]
+    if layer_operations is not None:
+        layers = [tuple(ops) for ops in layer_operations]
+    else:
+        layers = [(op,) for op in operations]
+
+    if not layers:
         lines.append("Timeline: (no operations)")
         lines.append("")
         lines.append("Final state:")
@@ -73,9 +90,10 @@ def render_timeline(
         return "\n".join(lines)
 
     lines.append("Timeline:")
-    for layer_index, (operation, state) in enumerate(zip(operations, intermediate_states), start=1):
-        lines.append(f"Layer {layer_index}: {operation.describe()}")
-        for wire_line in _render_layer_lines(operation, start.num_qubits):
+    for layer_index, (layer_ops, state) in enumerate(zip(layers, intermediate_states), start=1):
+        description = ", ".join(op.describe() for op in layer_ops)
+        lines.append(f"Layer {layer_index}: {description}")
+        for wire_line in _render_layer_lines(layer_ops, start.num_qubits):
             lines.append("    " + wire_line)
         lines.append("    State after layer {}:".format(layer_index))
         for state_line in format_state(state, precision=precision):

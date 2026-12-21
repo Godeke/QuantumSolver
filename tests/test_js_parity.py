@@ -162,6 +162,36 @@ class JsSolverParityTest(unittest.TestCase):
         self.assertFalse(js_fail["result"]["success"])
         self.assertAlmostEqual(py_fail.distance, js_fail["result"]["distance"], places=7)
 
+    def test_parallel_layers_three_qubit_fixed_z_parity(self) -> None:
+        cfg = {
+            "num_qubits": 3,
+            "layers": 4,
+            "initial_state": [[1, 0]] + [[0, 0]] * 7,
+            "target_state": [[0, 0]] * 7 + [[1, 0]],
+            "fixed_gates": [
+                {"step": 2, "gate": "Z", "targets": [0]},
+                {"step": 3, "gate": "Z", "targets": [1]},
+                {"step": 4, "gate": "Z", "targets": [2]},
+            ],
+            "global_allowed_gates": ["Z", "X"],
+            "tolerance": 1e-6,
+        }
+        py_res = solve_config(parse_config(cfg), timeout_seconds=10.0)
+        py_payload = result_to_payload(py_res)
+        js_out = self._solve_js(cfg, timeout_seconds=10.0)
+        js_payload = js_out["result"]
+
+        self.assertTrue(py_payload["success"])
+        self.assertTrue(js_payload["success"])
+        self.assertEqual(py_payload["layers_used"], 4)
+        self.assertEqual(js_payload["layers_used"], 4)
+        self.assertEqual(py_payload["layers"], js_payload["layers"])
+        self.assertAlmostEqual(py_payload["distance"], js_payload["distance"], places=7)
+        self._assert_amplitudes_close(
+            py_payload["final_state"]["amplitudes"],
+            js_payload["final_state"]["amplitudes"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

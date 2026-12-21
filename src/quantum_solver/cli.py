@@ -33,10 +33,10 @@ def _print_result(result, num_qubits: int, max_layers: int) -> None:
         print(f"Failed to reach target within {max_layers} layers.")
     print(f"Final distance: {result.distance:.6e}")
 
-    if result.sequence:
+    if result.layer_operations:
         print("Gate sequence:")
-        for idx, operation in enumerate(result.sequence, start=1):
-            print(f"  {idx}. {operation.describe()}")
+        for idx, layer_ops in enumerate(result.layer_operations, start=1):
+            print(f"  {idx}. {', '.join(op.describe() for op in layer_ops)}")
     else:
         print("Gate sequence: (empty)")
 
@@ -109,6 +109,7 @@ def main(argv: Iterable[str] | None = None) -> int:
             result.sequence,
             intermediate_states=result.states,
             final_state=result.final_state,
+            layer_operations=result.layer_operations,
         )
         print(timeline)
     output_path = args.output if args.output is not None else puzzle.output_path

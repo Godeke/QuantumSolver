@@ -27,7 +27,37 @@ class ConfigAndTimeoutTest(unittest.TestCase):
         self.assertEqual(puzzle.num_qubits, 1)
         self.assertEqual(puzzle.layers, 2)
         self.assertIn("H", puzzle.allowed_gates or [])
-        self.assertEqual(puzzle.fixed_gates[0].gate.name, "H")
+        self.assertEqual(puzzle.fixed_gates[0][0].gate.name, "H")
+
+    def test_parse_config_allows_disjoint_fixed_gates_on_same_step(self) -> None:
+        raw = {
+            "num_qubits": 2,
+            "layers": 2,
+            "initial_state": [[1, 0], [0, 0], [0, 0], [0, 0]],
+            "target_state": [[0, 0], [0, 0], [0, 0], [1, 0]],
+            "fixed_gates": [
+                {"step": 1, "gate": "X", "targets": [0]},
+                {"step": 1, "gate": "X", "targets": [1]},
+            ],
+            "allowed_gates": ["X"],
+        }
+        puzzle = parse_config(raw)
+        self.assertEqual(len(puzzle.fixed_gates[0]), 2)
+
+    def test_parse_config_rejects_overlapping_fixed_gates_on_same_step(self) -> None:
+        raw = {
+            "num_qubits": 2,
+            "layers": 2,
+            "initial_state": [[1, 0], [0, 0], [0, 0], [0, 0]],
+            "target_state": [[0, 0], [0, 0], [0, 0], [1, 0]],
+            "fixed_gates": [
+                {"step": 1, "gate": "X", "targets": [0]},
+                {"step": 1, "gate": "Z", "targets": [0]},
+            ],
+            "allowed_gates": ["X", "Z"],
+        }
+        with self.assertRaises(ValueError):
+            parse_config(raw)
 
     def test_simulate_operations_creates_bell_state(self) -> None:
         start = QuantumState.from_amplitudes([1.0, 0.0, 0.0, 0.0])

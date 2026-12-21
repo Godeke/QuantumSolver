@@ -399,8 +399,9 @@
   }
 
   function parseFixedGates(raw, numQubits) {
-    const fixed = new Map();
-    if (raw === undefined || raw === null) return fixed;
+    const grouped = new Map();
+    const usedByLayer = new Map();
+    if (raw === undefined || raw === null) return grouped;
     if (!Array.isArray(raw)) {
       throw new Error("Configuration field 'fixed_gates' must be a list.");
     }
@@ -423,10 +424,31 @@
         throw new Error(`Fixed gate step must be positive; received ${step}.`);
       }
       const layerIndex = step - 1;
-      if (fixed.has(layerIndex)) {
-        throw new Error(`Multiple fixed gates defined for step ${step}.`);
+      const op = parseOperation(item, numQubits, `Fixed gate at step ${step}`);
+
+      let used = usedByLayer.get(layerIndex);
+      if (!used) {
+        used = new Set();
+        usedByLayer.set(layerIndex, used);
       }
-      fixed.set(layerIndex, parseOperation(item, numQubits, `Fixed gate at step ${step}`));
+      for (const target of op.targets) {
+        if (used.has(target)) {
+          throw new Error(`Multiple fixed gates target qubit ${target} at step ${step}.`);
+        }
+        used.add(target);
+      }
+      let bucket = grouped.get(layerIndex);
+      if (!bucket) {
+        bucket = [];
+        grouped.set(layerIndex, bucket);
+      }
+      bucket.push(op);
+    }
+
+    const fixed = new Map();
+    for (const [layerIdx, ops] of grouped.entries()) {
+      ops.sort((a, b) => Math.min(...a.targets) - Math.min(...b.targets));
+      fixed.set(layerIdx, ops);
     }
     return fixed;
   }
@@ -518,9 +540,11 @@
 
     if (!hadExplicitAllowed && allowedGates !== null) {
       const extras = [];
-      for (const op of fixedGates.values()) {
-        if (!allowedGates.includes(op.gate.name) && !extras.includes(op.gate.name)) {
-          extras.push(op.gate.name);
+      for (const ops of fixedGates.values()) {
+        for (const op of ops) {
+          if (!allowedGates.includes(op.gate.name) && !extras.includes(op.gate.name)) {
+            extras.push(op.gate.name);
+          }
         }
       }
       for (const list of layerGateConstraints.values()) {
@@ -540,6 +564,12 @@
       throw new Error("Configuration field 'tolerance' must be a non-negative number.");
     }
 
+    const parallelLayers =
+      raw.parallel_layers === undefined ? true : raw.parallel_layers;
+    if (typeof parallelLayers !== "boolean") {
+      throw new Error("Configuration field 'parallel_layers' must be a boolean.");
+    }
+
     return {
       numQubits,
       layers,
@@ -550,10 +580,19 @@
       layerGateConstraints,
       globalAllowedGates,
       tolerance,
+      parallelLayers,
     };
   }
 
   // --- GateSequenceSolver (mirrors solver.py) ---
+  function compareNumberArrays(a, b) {
+    const len = Math.min(a.length, b.length);
+    for (let i = 0; i < len; i++) {
+      if (a[i] !== b[i]) return a[i] - b[i];
+    }
+    return a.length - b.length;
+  }
+
   class GateSequenceSolver {
     constructor({
       numQubits,
@@ -563,6 +602,7 @@
       fixedOperations = null,
       layerGateAllowlists = null,
       defaultLayerGateAllowlist = null,
+      parallelLayers = true,
     }) {
       if (!Number.isInteger(numQubits) || numQubits <= 0) {
         throw new Error("Solver must operate on at least one qubit.");
@@ -571,6 +611,7 @@
       this.tolerance = tolerance;
       this.quantisationDecimals = quantisationDecimals;
       this._quantisationScale = Math.pow(10, quantisationDecimals);
+      this.parallelLayers = Boolean(parallelLayers);
 
       const gateSymbols = allowedGates !== null ? allowedGates : Object.keys(SUPPORTED_GATES);
       this.gates = gateSymbols.map((symbol) => {
@@ -593,17 +634,37 @@
       const idOps = this._operationsByGate.get("I");
       this._identityOperation = idOps && idOps.length > 0 ? idOps[0] : null;
 
-      this.fixedOperations = fixedOperations ? new Map(fixedOperations) : new Map();
-      for (const [layer, op] of this.fixedOperations.entries()) {
-        if (layer < 0) {
-          throw new Error("Fixed operation layers must be non-negative indices.");
-        }
-        for (const target of op.targets) {
-          if (target < 0 || target >= this.numQubits) {
+      this.fixedOperations = new Map();
+      if (fixedOperations) {
+        for (const [layer, entry] of fixedOperations.entries()) {
+          if (layer < 0) {
+            throw new Error("Fixed operation layers must be non-negative indices.");
+          }
+          const opsList = Array.isArray(entry) ? entry.slice() : [entry];
+          if (opsList.length === 0) continue;
+          if (!this.parallelLayers && opsList.length > 1) {
             throw new Error(
-              `Fixed operation '${op.describe()}' targets invalid qubit ${target} for ${this.numQubits}-qubit solver.`
+              `Layer ${layer} defines ${opsList.length} fixed gates, which requires parallelLayers=true.`
             );
           }
+          const used = new Set();
+          for (const op of opsList) {
+            for (const target of op.targets) {
+              if (target < 0 || target >= this.numQubits) {
+                throw new Error(
+                  `Fixed operation '${op.describe()}' targets invalid qubit ${target} for ${this.numQubits}-qubit solver.`
+                );
+              }
+              if (used.has(target)) {
+                throw new Error(
+                  `Multiple fixed operations target qubit ${target} at layer ${layer}.`
+                );
+              }
+              used.add(target);
+            }
+          }
+          opsList.sort((a, b) => Math.min(...a.targets) - Math.min(...b.targets));
+          this.fixedOperations.set(layer, opsList);
         }
       }
       this._fixedLayers = [...this.fixedOperations.keys()].sort((a, b) => a - b);
@@ -664,14 +725,21 @@
         this._defaultLayerOperations = defaultOps;
       }
 
-      for (const [layer, op] of this.fixedOperations.entries()) {
+      for (const [layer, fixedOps] of this.fixedOperations.entries()) {
         const allowed = this._layerSpecificOperations.get(layer);
-        if (allowed && !allowed.some((cand) => cand.key === op.key)) {
-          throw new Error(
-            `Layer ${layer} has a fixed gate '${op.gate.name}' that is not allowed by the layer gate constraint.`
-          );
+        if (allowed) {
+          for (const op of fixedOps) {
+            if (!allowed.some((cand) => cand.key === op.key)) {
+              throw new Error(
+                `Layer ${layer} has a fixed gate '${op.gate.name}' that is not allowed by the layer gate constraint.`
+              );
+            }
+          }
         }
       }
+
+      this._layerCombinationsCache = new Map();
+      this._defaultLayerCombinations = null;
     }
 
     _buildOperations() {
@@ -708,59 +776,180 @@
       return key;
     }
 
-    _operationsForDepth(depth) {
-      const fixed = this.fixedOperations.get(depth);
-      if (fixed) return [fixed];
+    _allowedOpsForDepth(depth) {
       const constrained = this._layerSpecificOperations.get(depth);
       if (constrained) return constrained;
       if (this._defaultLayerOperations) return this._defaultLayerOperations;
       return this.operations;
     }
 
+    _buildParallelCombinations(fixedOps, allowedOps) {
+      let usedMask = 0;
+      for (const op of fixedOps) {
+        for (const t of op.targets) {
+          usedMask |= 1 << t;
+        }
+      }
+
+      const opOrder = new Map();
+      let identityOp = null;
+      const opsByMinQubit = Array.from({ length: this.numQubits }, () => []);
+      for (let i = 0; i < allowedOps.length; i++) {
+        const op = allowedOps[i];
+        opOrder.set(op.key, i);
+        if (op.gate.name === "I") {
+          if (!identityOp) identityOp = op;
+          continue;
+        }
+        let opMask = 0;
+        let minQ = op.targets[0];
+        for (const t of op.targets) {
+          opMask |= 1 << t;
+          if (t < minQ) minQ = t;
+        }
+        if (opMask & usedMask) continue;
+        opsByMinQubit[minQ].push({ op, mask: opMask });
+      }
+
+      const combos = [];
+      const chosen = [];
+      const numQubits = this.numQubits;
+
+      function backtrack(qubit, mask) {
+        if (qubit >= numQubits) {
+          if (fixedOps.length > 0 || chosen.length > 0) {
+            const combined = fixedOps.concat(chosen);
+            combined.sort((a, b) => Math.min(...a.targets) - Math.min(...b.targets));
+            const orderKey = chosen.map((op) => opOrder.get(op.key));
+            combos.push({ added: chosen.length, orderKey, ops: combined });
+          } else if (identityOp) {
+            combos.push({
+              added: 1,
+              orderKey: [opOrder.get(identityOp.key)],
+              ops: [identityOp],
+            });
+          }
+          return;
+        }
+
+        if (mask & (1 << qubit)) {
+          backtrack(qubit + 1, mask);
+          return;
+        }
+
+        backtrack(qubit + 1, mask);
+
+        const candidates = opsByMinQubit[qubit];
+        for (let i = 0; i < candidates.length; i++) {
+          const item = candidates[i];
+          if (item.mask & mask) continue;
+          chosen.push(item.op);
+          backtrack(qubit + 1, mask | item.mask);
+          chosen.pop();
+        }
+      }
+
+      backtrack(0, usedMask);
+      combos.sort(
+        (a, b) => a.added - b.added || compareNumberArrays(a.orderKey, b.orderKey)
+      );
+      return combos.map((c) => c.ops);
+    }
+
+    _layerCombinationsForDepth(depth) {
+      const fixedOps = this.fixedOperations.get(depth);
+      const constrained = this._layerSpecificOperations.get(depth);
+
+      if (!fixedOps && !constrained) {
+        if (!this._defaultLayerCombinations) {
+          const allowed = this._allowedOpsForDepth(depth);
+          this._defaultLayerCombinations =
+            this.parallelLayers && this.numQubits > 1
+              ? this._buildParallelCombinations([], allowed)
+              : allowed.map((op) => [op]);
+        }
+        return this._defaultLayerCombinations;
+      }
+
+      const cached = this._layerCombinationsCache.get(depth);
+      if (cached) return cached;
+
+      const allowed = this._allowedOpsForDepth(depth);
+      let result;
+      if (this.parallelLayers && this.numQubits > 1) {
+        result = this._buildParallelCombinations(fixedOps || [], allowed);
+      } else if (fixedOps) {
+        result = [fixedOps];
+      } else {
+        result = allowed.map((op) => [op]);
+      }
+      this._layerCombinationsCache.set(depth, result);
+      return result;
+    }
+
+    _applyLayerFlat(vec, layerOps) {
+      let current = vec;
+      for (let i = 0; i < layerOps.length; i++) {
+        const op = layerOps[i];
+        current = applyGateFlat(current, op.gate, op.targets, this.numQubits);
+      }
+      return current;
+    }
+
     _selectIdentityForLayer(depth) {
-      const fixed = this.fixedOperations.get(depth);
-      if (fixed) return fixed;
+      const fixedOps = this.fixedOperations.get(depth);
+      if (fixedOps) return fixedOps;
       const constrained = this._layerSpecificOperations.get(depth);
       if (constrained) {
-        return constrained.find((op) => op.gate.name === "I") || null;
+        const found = constrained.find((op) => op.gate.name === "I");
+        return found ? [found] : null;
       }
       if (this._defaultLayerOperations) {
         const found = this._defaultLayerOperations.find((op) => op.gate.name === "I");
-        if (found) return found;
+        if (found) return [found];
       }
-      if (this._identityOperation) return this._identityOperation;
-      return this.operations.find((op) => op.gate.name === "I") || null;
+      if (this._identityOperation) return [this._identityOperation];
+      const fallback = this.operations.find((op) => op.gate.name === "I");
+      return fallback ? [fallback] : null;
     }
 
-    _padSequenceToLayers(sequence, maxLayers) {
-      if (sequence.length >= maxLayers) return sequence.slice();
-      const padded = sequence.slice();
-      for (let depth = sequence.length; depth < maxLayers; depth++) {
-        const identityOp = this._selectIdentityForLayer(depth);
-        if (!identityOp) break;
-        padded.push(identityOp);
+    _padLayers(layers, maxLayers) {
+      if (layers.length >= maxLayers) return layers.slice();
+      const padded = layers.slice();
+      for (let depth = layers.length; depth < maxLayers; depth++) {
+        const identityLayer = this._selectIdentityForLayer(depth);
+        if (!identityLayer) break;
+        padded.push(identityLayer);
       }
       return padded;
     }
 
-    _fixedLayersSatisfied(sequenceLength) {
+    _fixedLayersSatisfied(numLayers) {
       if (this._fixedLayers.length === 0) return true;
-      const lastApplied = sequenceLength - 1;
+      const lastApplied = numLayers - 1;
       for (let i = 0; i < this._fixedLayers.length; i++) {
         if (this._fixedLayers[i] > lastApplied) return false;
       }
       return true;
     }
 
-    _evolveStates(startVec, sequence) {
+    _evolveLayerStates(startVec, layers) {
       const states = [];
       let current = startVec;
-      for (let i = 0; i < sequence.length; i++) {
-        const op = sequence[i];
-        current = applyGateFlat(current, op.gate, op.targets, this.numQubits);
+      for (let i = 0; i < layers.length; i++) {
+        current = this._applyLayerFlat(current, layers[i]);
         states.push(current);
       }
       return states;
+    }
+
+    _flattenLayers(layers) {
+      const out = [];
+      for (let i = 0; i < layers.length; i++) {
+        const ops = layers[i];
+        for (let j = 0; j < ops.length; j++) out.push(ops[j]);
+      }
+      return out;
     }
 
     solve(startVec, targetVec, { maxLayers, timeoutSeconds = null, onProgress = null }) {
@@ -790,6 +979,7 @@
         return {
           success: true,
           sequence: [],
+          layerOperations: [],
           layersUsed: 0,
           finalState: new Float64Array(startVec),
           distance: initialDistance,
@@ -806,76 +996,72 @@
       let nodesVisited = 0;
 
       // Head-indexed queue for O(1) dequeue
-      let queue = [{ vec: startVec, sequence: [] }];
+      let queue = [{ vec: startVec, layers: [] }];
       let head = 0;
 
       const visitedLayers = new Map();
       visitedLayers.set(0, new Set([this._stateKey(startVec)]));
 
       let bestVec = startVec;
-      let bestSequence = [];
+      let bestLayers = [];
       let bestDistance = initialDistance;
 
-      while (head < queue.length) {
-        if ((nodesVisited & 0xff) === 0) {
-          const currentMs = nowMs();
-          if (deadlineMs !== null && currentMs >= deadlineMs) {
-            timedOut = true;
-            break;
-          }
-          if (onProgress && currentMs - lastProgressMs >= 150) {
-            lastProgressMs = currentMs;
-            onProgress({
-              nodesVisited,
-              depth: queue[head].sequence.length,
-              bestDistance,
-              elapsedMs: currentMs - startMs,
-            });
-          }
-        }
-        nodesVisited++;
-
+      while (head < queue.length && !timedOut) {
         const node = queue[head++];
-        // Compact queue memory periodically on large frontiers
         if (head > 8192 && head * 2 > queue.length) {
           queue = queue.slice(head);
           head = 0;
         }
 
-        const depth = node.sequence.length;
+        const depth = node.layers.length;
         if (depth >= maxLayers) continue;
 
-        const ops = this._operationsForDepth(depth);
-        for (let i = 0; i < ops.length; i++) {
-          const operation = ops[i];
-          const applied = applyGateFlat(
-            node.vec,
-            operation.gate,
-            operation.targets,
-            this.numQubits
-          );
+        const layerCombos = this._layerCombinationsForDepth(depth);
+        for (let i = 0; i < layerCombos.length; i++) {
+          if ((nodesVisited & 0xff) === 0) {
+            const currentMs = nowMs();
+            if (deadlineMs !== null && currentMs >= deadlineMs) {
+              timedOut = true;
+              break;
+            }
+            if (onProgress && currentMs - lastProgressMs >= 150) {
+              lastProgressMs = currentMs;
+              onProgress({
+                nodesVisited,
+                depth,
+                bestDistance,
+                elapsedMs: currentMs - startMs,
+              });
+            }
+          }
+          nodesVisited++;
+
+          const layerOps = layerCombos[i];
+          const applied = this._applyLayerFlat(node.vec, layerOps);
           const newVec = normaliseFlat(applied);
           const newDistance = distanceFlat(newVec, targetVec);
-          const newSequence = node.sequence.concat(operation);
+          const newLayers = node.layers.concat([layerOps]);
 
           if (newDistance < bestDistance - this.tolerance * 0.1) {
             bestDistance = newDistance;
             bestVec = newVec;
-            bestSequence = newSequence.slice();
+            bestLayers = newLayers.slice();
           }
 
           if (
             newDistance <= this.tolerance &&
-            this._fixedLayersSatisfied(newSequence.length)
+            this._fixedLayersSatisfied(newLayers.length)
           ) {
-            const finalSequence = this._padSequenceToLayers(newSequence, maxLayers);
-            const states = this._evolveStates(startVec, finalSequence);
-            const finalState = states.length > 0 ? states[states.length - 1] : new Float64Array(startVec);
+            const finalLayers = this._padLayers(newLayers, maxLayers);
+            const states = this._evolveLayerStates(startVec, finalLayers);
+            const finalState =
+              states.length > 0 ? states[states.length - 1] : new Float64Array(startVec);
             const finalDistance = distanceFlat(finalState, targetVec);
             return {
               success: true,
-              sequence: finalSequence,
-              layersUsed: newSequence.length,
+              sequence: this._flattenLayers(finalLayers),
+              layerOperations: finalLayers,
+              layersUsed: newLayers.length,
               finalState,
               distance: finalDistance,
               states,
@@ -884,7 +1070,7 @@
             };
           }
 
-          const nextDepth = newSequence.length;
+          const nextDepth = newLayers.length;
           if (nextDepth < maxLayers) {
             const key = this._stateKey(newVec);
             let bucket = visitedLayers.get(nextDepth);
@@ -894,19 +1080,21 @@
             }
             if (!bucket.has(key)) {
               bucket.add(key);
-              queue.push({ vec: newVec, sequence: newSequence });
+              queue.push({ vec: newVec, layers: newLayers });
             }
           }
         }
       }
 
-      const states = this._evolveStates(startVec, bestSequence);
-      const finalState = states.length > 0 ? states[states.length - 1] : new Float64Array(bestVec);
+      const states = this._evolveLayerStates(startVec, bestLayers);
+      const finalState =
+        states.length > 0 ? states[states.length - 1] : new Float64Array(bestVec);
 
       return {
         success: false,
-        sequence: bestSequence,
-        layersUsed: bestSequence.length,
+        sequence: this._flattenLayers(bestLayers),
+        layerOperations: bestLayers,
+        layersUsed: bestLayers.length,
         finalState,
         distance: bestDistance,
         states,
@@ -941,39 +1129,60 @@
     return lines;
   }
 
-  function renderLayerLines(operation, numQubits, width = 7) {
+  function renderLayerLines(operations, numQubits, width = 7) {
+    const ops = Array.isArray(operations) ? operations : [operations];
     const center = Math.floor(width / 2);
     const wires = Array.from({ length: numQubits }, () => Array(width).fill("─"));
 
-    if (operation.gate.numQubits === 1) {
-      const target = operation.targets[0];
-      wires[target][center] = operation.gate.name.slice(0, 1) || "?";
-    } else if (operation.gate.name.toUpperCase() === "CNOT") {
-      const [control, target] = operation.targets;
-      const top = Math.min(control, target);
-      const bottom = Math.max(control, target);
-      wires[control][center] = "●";
-      wires[target][center] = "X";
-      for (let idx = top + 1; idx < bottom; idx++) {
-        wires[idx][center] = "│";
+    for (const operation of ops) {
+      if (operation.gate.numQubits === 2 && operation.gate.name.toUpperCase() === "CNOT") {
+        const [control, target] = operation.targets;
+        const top = Math.min(control, target);
+        const bottom = Math.max(control, target);
+        for (let idx = top + 1; idx < bottom; idx++) {
+          if (wires[idx][center] === "─") wires[idx][center] = "│";
+        }
       }
-    } else {
-      const symbol = operation.gate.name.slice(0, 1) || "?";
-      for (const qubit of operation.targets) {
-        wires[qubit][center] = symbol;
+    }
+
+    for (const operation of ops) {
+      if (operation.gate.numQubits === 1) {
+        const target = operation.targets[0];
+        wires[target][center] = operation.gate.name.slice(0, 1) || "?";
+      } else if (operation.gate.name.toUpperCase() === "CNOT") {
+        const [control, target] = operation.targets;
+        wires[control][center] = "●";
+        wires[target][center] = "X";
+      } else {
+        const symbol = operation.gate.name.slice(0, 1) || "?";
+        for (const qubit of operation.targets) {
+          wires[qubit][center] = symbol;
+        }
       }
     }
 
     return wires.map((chars, idx) => `q${idx} ${chars.join("")}`);
   }
 
-  function renderTimeline(startVec, numQubits, operations, intermediateStates, finalVec, precision = 6) {
+  function renderTimeline(
+    startVec,
+    numQubits,
+    operations,
+    intermediateStates,
+    finalVec,
+    precision = 6,
+    layerOperations = null
+  ) {
     const lines = [];
     lines.push("Initial state:");
     lines.push(...formatStateLines(startVec, numQubits, precision));
     lines.push("");
 
-    if (!operations || operations.length === 0) {
+    const layers = layerOperations
+      ? layerOperations
+      : (operations || []).map((op) => [op]);
+
+    if (layers.length === 0) {
       lines.push("Timeline: (no operations)");
       lines.push("");
       lines.push("Final state:");
@@ -982,12 +1191,13 @@
     }
 
     lines.push("Timeline:");
-    for (let i = 0; i < operations.length; i++) {
-      const op = operations[i];
+    for (let i = 0; i < layers.length; i++) {
+      const layerOps = layers[i];
       const stateVec = intermediateStates[i];
       const layerNum = i + 1;
-      lines.push(`Layer ${layerNum}: ${op.describe()}`);
-      for (const wireLine of renderLayerLines(op, numQubits)) {
+      const desc = layerOps.map((op) => op.describe()).join(", ");
+      lines.push(`Layer ${layerNum}: ${desc}`);
+      for (const wireLine of renderLayerLines(layerOps, numQubits)) {
         lines.push("    " + wireLine);
       }
       lines.push(`    State after layer ${layerNum}:`);
@@ -1003,24 +1213,38 @@
   }
 
   // --- High-level API matching web.py responses ---
-  function resultToPayload(result, numQubits) {
-    const steps = result.sequence.map((op, idx) => ({
-      layer: idx + 1,
-      operation: {
-        gate: op.gate.name,
-        targets: op.targets.slice(),
-      },
-      state: flatToStatePayload(result.states[idx], numQubits),
+  function serializeOps(ops) {
+    return ops.map((op) => ({
+      gate: op.gate.name,
+      targets: op.targets.slice(),
     }));
+  }
+
+  function resultToPayload(result, numQubits) {
+    const layerOpsList =
+      result.layerOperations && result.layerOperations.length > 0
+        ? result.layerOperations
+        : result.sequence.map((op) => [op]);
+
+    const steps = layerOpsList.map((layerOps, idx) => {
+      const serializedOps = serializeOps(layerOps);
+      const entry = {
+        layer: idx + 1,
+        operations: serializedOps,
+        state: flatToStatePayload(result.states[idx], numQubits),
+      };
+      if (serializedOps.length === 1) {
+        entry.operation = serializedOps[0];
+      }
+      return entry;
+    });
 
     return {
       success: result.success,
       distance: result.distance,
       layers_used: result.layersUsed,
-      sequence: result.sequence.map((op) => ({
-        gate: op.gate.name,
-        targets: op.targets.slice(),
-      })),
+      sequence: serializeOps(result.sequence),
+      layers: layerOpsList.map((layerOps) => serializeOps(layerOps)),
       steps,
       final_state: flatToStatePayload(result.finalState, numQubits),
     };
@@ -1035,6 +1259,7 @@
       fixedOperations: puzzle.fixedGates,
       layerGateAllowlists: puzzle.layerGateConstraints,
       defaultLayerGateAllowlist: puzzle.globalAllowedGates,
+      parallelLayers: puzzle.parallelLayers,
     });
 
     const t0 = nowMs();
@@ -1050,7 +1275,9 @@
       puzzle.numQubits,
       result.sequence,
       result.states,
-      result.finalState
+      result.finalState,
+      6,
+      result.layerOperations
     );
 
     return {

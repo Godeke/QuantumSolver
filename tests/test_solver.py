@@ -197,6 +197,39 @@ class GateSequenceSolverTest(unittest.TestCase):
                 layer_gate_allowlists=layer_constraints,
             )
 
+    def test_parallel_layers_three_qubit_diagonal_fixed_z_puzzle(self) -> None:
+        start = QuantumState.from_amplitudes([1.0] + [0.0] * 7)
+        target = QuantumState.from_amplitudes([0.0] * 7 + [1.0])
+        fixed = {
+            1: (GateOperation(gate=SUPPORTED_GATES["Z"], targets=(0,)),),
+            2: (GateOperation(gate=SUPPORTED_GATES["Z"], targets=(1,)),),
+            3: (GateOperation(gate=SUPPORTED_GATES["Z"], targets=(2,)),),
+        }
+        solver = GateSequenceSolver(
+            num_qubits=3,
+            allowed_gates=["Z", "X"],
+            fixed_operations=fixed,
+            parallel_layers=True,
+        )
+        result = solver.solve(start, target, max_layers=4)
+        self.assertTrue(result.success)
+        self.assertEqual(result.layers_used, 4)
+        self.assertAlmostEqual(result.distance, 0.0, places=7)
+        # Verify each fixed Z gate is present in its pinned layer
+        self.assertIn(GateOperation(SUPPORTED_GATES["Z"], (0,)), result.layer_operations[1])
+        self.assertIn(GateOperation(SUPPORTED_GATES["Z"], (1,)), result.layer_operations[2])
+        self.assertIn(GateOperation(SUPPORTED_GATES["Z"], (2,)), result.layer_operations[3])
+
+        # Verify serial mode still rejects 4 layers
+        serial_solver = GateSequenceSolver(
+            num_qubits=3,
+            allowed_gates=["Z", "X"],
+            fixed_operations=fixed,
+            parallel_layers=False,
+        )
+        serial_result = serial_solver.solve(start, target, max_layers=4)
+        self.assertFalse(serial_result.success)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -318,6 +318,7 @@ class QuantumSolverRequestHandler(BaseHTTPRequestHandler):
             result.sequence,
             intermediate_states=result.states,
             final_state=result.final_state,
+            layer_operations=result.layer_operations,
         )
 
         self._send_json(
