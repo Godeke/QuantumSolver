@@ -211,6 +211,14 @@ ID_GATE = _create_single_qubit_gate(
     ],
 )
 
+CTRL_GATE = _create_single_qubit_gate(
+    "CTRL",
+    [
+        [1.0, 0.0],
+        [0.0, 1.0],
+    ],
+)
+
 CNOT_GATE = _create_two_qubit_gate(
     "CNOT",
     [
@@ -223,5 +231,55 @@ CNOT_GATE = _create_two_qubit_gate(
 
 SUPPORTED_GATES = {
     gate.name: gate
-    for gate in (X_GATE, Y_GATE, Z_GATE, H_GATE, S_GATE, SX_GATE, T_GATE, ID_GATE, CNOT_GATE)
+    for gate in (
+        X_GATE,
+        Y_GATE,
+        Z_GATE,
+        H_GATE,
+        S_GATE,
+        SX_GATE,
+        T_GATE,
+        ID_GATE,
+        CTRL_GATE,
+        CNOT_GATE,
+    )
 }
+
+
+def apply_layer_operations(
+    state: Tuple[complex, ...],
+    operations: Sequence[GateOperation],
+    num_qubits: int,
+) -> Tuple[complex, ...]:
+    """Apply a layer of disjoint operations, honoring any CTRL qubits in the layer.
+
+    When one or more ``CTRL`` operations are present on a layer, every other
+    gate in that layer acts only on basis states where all control qubits are |1>.
+    """
+
+    ctrl_mask = 0
+    target_ops = []
+    for op in operations:
+        if op.gate.name == "CTRL":
+            for qubit in op.targets:
+                ctrl_mask |= 1 << qubit
+        else:
+            target_ops.append(op)
+
+    if not target_ops:
+        return state
+
+    if ctrl_mask == 0:
+        current = state
+        for op in target_ops:
+            current = op.apply(current, num_qubits)
+        return current
+
+    transformed = state
+    for op in target_ops:
+        transformed = op.apply(transformed, num_qubits)
+
+    return tuple(
+        transformed[idx] if (idx & ctrl_mask) == ctrl_mask else state[idx]
+        for idx in range(len(state))
+    )

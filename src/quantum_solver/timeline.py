@@ -36,7 +36,16 @@ def _render_layer_lines(
     center = width // 2
     wires: List[List[str]] = [["─"] * width for _ in range(num_qubits)]
 
-    # Draw CNOT vertical connectors first so gate symbols sit on top if needed
+    # Draw vertical connectors first so gate symbols sit on top if needed
+    has_ctrl = any(op.gate.name == "CTRL" for op in ops)
+    if has_ctrl:
+        all_qubits = [q for op in ops for q in op.targets]
+        if len(all_qubits) >= 2:
+            top, bottom = min(all_qubits), max(all_qubits)
+            for idx in range(top + 1, bottom):
+                if wires[idx][center] == "─":
+                    wires[idx][center] = "│"
+
     for operation in ops:
         if operation.gate.num_qubits == 2 and operation.gate.name.upper() == "CNOT":
             control, target = operation.targets
@@ -46,7 +55,9 @@ def _render_layer_lines(
                     wires[idx][center] = "│"
 
     for operation in ops:
-        if operation.gate.num_qubits == 1:
+        if operation.gate.name == "CTRL":
+            wires[operation.targets[0]][center] = "●"
+        elif operation.gate.num_qubits == 1:
             target = operation.targets[0]
             symbol = operation.gate.name[:1] or "?"
             wires[target][center] = symbol

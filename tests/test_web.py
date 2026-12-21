@@ -226,6 +226,20 @@ class WebApiTest(unittest.TestCase):
         self.assertAlmostEqual(final_amps[0][0], 1 / math.sqrt(2), places=6)
         self.assertAlmostEqual(final_amps[1][1], 1 / math.sqrt(2), places=6)
 
+        # Layer-aware simulation with CTRL turning off Y on |00>
+        status2, payload2 = self._post_json(
+            "/api/simulate",
+            {
+                "num_qubits": 2,
+                "initial_state": [[1, 0], [0, 0], [0, 0], [0, 0]],
+                "layers": [
+                    [{"gate": "CTRL", "targets": [0]}, {"gate": "Y", "targets": [1]}]
+                ],
+            },
+        )
+        self.assertEqual(status2, 200)
+        self.assertAlmostEqual(payload2["final_state"]["amplitudes"][0][0], 1.0, places=6)
+
     def test_save_example_and_reject_path_traversal(self) -> None:
         status, payload = self._post_json(
             "/api/examples",

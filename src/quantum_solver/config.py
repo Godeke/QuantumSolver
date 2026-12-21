@@ -6,7 +6,7 @@ from dataclasses import dataclass
 import threading
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from .gates import GateOperation, SUPPORTED_GATES
+from .gates import GateOperation, SUPPORTED_GATES, apply_layer_operations
 from .solver import GateSequenceSolver, LayerOperations, SolverResult
 from .state import QuantumState
 
@@ -310,4 +310,33 @@ def simulate_operations(
         op = parse_operation(raw_op, num_qubits=num_qubits, context=f"Operation {index}")
         current = current.apply(op)
         steps.append((op, current))
+    return steps
+
+
+def simulate_layers(
+    num_qubits: int,
+    initial_state: QuantumState,
+    raw_layers: Sequence[Sequence[Mapping[str, Any]]],
+) -> List[Tuple[LayerOperations, QuantumState]]:
+    if initial_state.num_qubits != num_qubits:
+        raise ValueError(
+            f"State vector represents {initial_state.num_qubits} qubits, expected {num_qubits}."
+        )
+    steps: List[Tuple[LayerOperations, QuantumState]] = []
+    current_vec = initial_state.amplitudes
+    for layer_index, raw_layer in enumerate(raw_layers, start=1):
+        parsed_ops: List[GateOperation] = []
+        used_qubits: set[int] = set()
+        for raw_op in raw_layer:
+            op = parse_operation(raw_op, num_qubits=num_qubits, context=f"Layer {layer_index}")
+            for target in op.targets:
+                if target in used_qubits:
+                    raise ValueError(
+                        f"Multiple operations target qubit {target} at layer {layer_index}."
+                    )
+                used_qubits.add(target)
+            parsed_ops.append(op)
+        layer_ops = tuple(parsed_ops)
+        current_vec = apply_layer_operations(current_vec, layer_ops, num_qubits)
+        steps.append((layer_ops, QuantumState(amplitudes=current_vec, num_qubits=num_qubits)))
     return steps

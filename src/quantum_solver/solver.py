@@ -2,18 +2,18 @@
 
 from __future__ import annotations
 
-from collections import deque
 from dataclasses import dataclass, field
 import threading
 import time
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
-from .gates import SUPPORTED_GATES, Gate, GateOperation
+from .gates import SUPPORTED_GATES, Gate, GateOperation, apply_layer_operations
 from .state import QuantumState
 
 
 AmplitudeKey = Tuple[int, ...]
 LayerOperations = Tuple[GateOperation, ...]
+LayerCandidate = Tuple[LayerOperations, int]
 
 
 @dataclass
@@ -166,8 +166,8 @@ class GateSequenceSolver:
                             f"Layer {layer} has a fixed gate '{operation.gate.name}' "
                             f"that is not allowed by the layer gate constraint."
                         )
-        self._layer_combinations_cache: Dict[int, Tuple[LayerOperations, ...]] = {}
-        self._default_layer_combinations: Optional[Tuple[LayerOperations, ...]] = None
+        self._layer_combinations_cache: Dict[int, Tuple[LayerCandidate, ...]] = {}
+        self._default_layer_combinations: Optional[Tuple[LayerCandidate, ...]] = None
 
     def _build_operations(self) -> List[GateOperation]:
         operations: List[GateOperation] = []
@@ -207,37 +207,75 @@ class GateSequenceSolver:
 
     def _build_parallel_combinations(
         self, fixed_ops: LayerOperations, allowed_ops: Sequence[GateOperation]
-    ) -> Tuple[LayerOperations, ...]:
+    ) -> Tuple[LayerCandidate, ...]:
         used_mask = 0
+        fixed_has_target_gate = False
         for op in fixed_ops:
+            if op.gate.name not in ("CTRL", "I"):
+                fixed_has_target_gate = True
             for target in op.targets:
                 used_mask |= 1 << target
+
+        op_order: Dict[GateOperation, int] = {
+            op: idx for idx, op in enumerate(allowed_ops)
+        }
+        next_order_idx = len(allowed_ops)
+
+        allow_ctrl = self.num_qubits >= 2 and any(
+            op.gate.name in ("CTRL", "CNOT") for op in allowed_ops
+        )
 
         identity_op: Optional[GateOperation] = None
         ops_by_min_qubit: List[List[Tuple[GateOperation, int]]] = [
             [] for _ in range(self.num_qubits)
         ]
+        seen_keys: set[Tuple[str, Tuple[int, ...]]] = set()
+
         for op in allowed_ops:
             if op.gate.name == "I":
                 if identity_op is None:
                     identity_op = op
+                continue
+            if op.gate.name == "CTRL" and self.num_qubits < 2:
                 continue
             op_mask = 0
             for target in op.targets:
                 op_mask |= 1 << target
             if op_mask & used_mask:
                 continue
+            op_key = (op.gate.name, op.targets)
+            if op_key in seen_keys:
+                continue
+            seen_keys.add(op_key)
             ops_by_min_qubit[min(op.targets)].append((op, op_mask))
 
-        op_order = {op: idx for idx, op in enumerate(allowed_ops)}
+        # When CNOT is allowed, also allow placing layer-level CTRL dots on free qubits
+        # so controls can gate fixed operations or multi-gate layers.
+        if allow_ctrl:
+            ctrl_gate = SUPPORTED_GATES["CTRL"]
+            for qubit in range(self.num_qubits):
+                bit = 1 << qubit
+                if bit & used_mask:
+                    continue
+                ctrl_op = GateOperation(gate=ctrl_gate, targets=(qubit,))
+                op_key = ("CTRL", (qubit,))
+                if op_key in seen_keys:
+                    continue
+                seen_keys.add(op_key)
+                op_order[ctrl_op] = next_order_idx
+                next_order_idx += 1
+                ops_by_min_qubit[qubit].append((ctrl_op, bit))
 
         # Backtrack over qubits 0..n-1 so each disjoint subset is produced once.
         combos: List[Tuple[int, Tuple[int, ...], LayerOperations]] = []
         chosen: List[GateOperation] = []
 
-        def backtrack(qubit: int, mask: int) -> None:
+        def backtrack(qubit: int, mask: int, has_target: bool, has_ctrl: bool) -> None:
             if qubit >= self.num_qubits:
                 if fixed_ops or chosen:
+                    # Skip meaningless layers that contain CTRL dot(s) with no non-I target gate.
+                    if has_ctrl and not has_target:
+                        return
                     combined = tuple(
                         sorted((*fixed_ops, *chosen), key=lambda item: min(item.targets))
                     )
@@ -248,26 +286,33 @@ class GateSequenceSolver:
                 return
 
             if mask & (1 << qubit):
-                backtrack(qubit + 1, mask)
+                backtrack(qubit + 1, mask, has_target, has_ctrl)
                 return
 
             # Branch 1: leave qubit empty (implicit identity on this wire)
-            backtrack(qubit + 1, mask)
+            backtrack(qubit + 1, mask, has_target, has_ctrl)
 
             # Branch 2: place an operation whose minimum target is `qubit`
             for op, op_mask in ops_by_min_qubit[qubit]:
                 if op_mask & mask:
                     continue
+                is_ctrl = op.gate.name == "CTRL"
                 chosen.append(op)
-                backtrack(qubit + 1, mask | op_mask)
+                backtrack(
+                    qubit + 1,
+                    mask | op_mask,
+                    has_target or (not is_ctrl and op.gate.name != "I"),
+                    has_ctrl or is_ctrl,
+                )
                 chosen.pop()
 
-        backtrack(0, used_mask)
+        fixed_has_ctrl = any(op.gate.name == "CTRL" for op in fixed_ops)
+        backtrack(0, used_mask, fixed_has_target_gate, fixed_has_ctrl)
         # Prefer fewer added gates first, preserving allowed_ops order for ties.
         combos.sort(key=lambda item: (item[0], item[1]))
-        return tuple(layer_ops for _, _, layer_ops in combos)
+        return tuple((layer_ops, added) for added, _, layer_ops in combos)
 
-    def _layer_combinations_for_depth(self, depth: int) -> Tuple[LayerOperations, ...]:
+    def _layer_combinations_for_depth(self, depth: int) -> Tuple[LayerCandidate, ...]:
         fixed_ops = self.fixed_operations.get(depth)
         constrained = self._layer_specific_operations.get(depth)
 
@@ -277,7 +322,9 @@ class GateSequenceSolver:
                 if self.parallel_layers and self.num_qubits > 1:
                     self._default_layer_combinations = self._build_parallel_combinations((), allowed)
                 else:
-                    self._default_layer_combinations = tuple((op,) for op in allowed)
+                    self._default_layer_combinations = tuple(
+                        ((op,), 1) for op in allowed if op.gate.name != "CTRL"
+                    )
             return self._default_layer_combinations
 
         cached = self._layer_combinations_cache.get(depth)
@@ -288,9 +335,9 @@ class GateSequenceSolver:
         if self.parallel_layers and self.num_qubits > 1:
             result = self._build_parallel_combinations(fixed_ops or (), allowed)
         elif fixed_ops is not None:
-            result = (fixed_ops,)
+            result = ((fixed_ops, 0),)
         else:
-            result = tuple((op,) for op in allowed)
+            result = tuple(((op,), 1) for op in allowed if op.gate.name != "CTRL")
 
         self._layer_combinations_cache[depth] = result
         return result
@@ -298,10 +345,7 @@ class GateSequenceSolver:
     def _apply_layer(
         self, state_vector: Tuple[complex, ...], layer_ops: LayerOperations
     ) -> Tuple[complex, ...]:
-        current = state_vector
-        for op in layer_ops:
-            current = op.apply(current, self.num_qubits)
-        return current
+        return apply_layer_operations(state_vector, layer_ops, self.num_qubits)
 
     def _select_identity_for_layer(self, depth: int) -> Optional[LayerOperations]:
         fixed_ops = self.fixed_operations.get(depth)
@@ -350,11 +394,10 @@ class GateSequenceSolver:
         self, start: QuantumState, layers: Sequence[LayerOperations]
     ) -> List[QuantumState]:
         states: List[QuantumState] = []
-        current = start
+        current_vec = start.amplitudes
         for layer_ops in layers:
-            for operation in layer_ops:
-                current = current.apply(operation)
-            states.append(current)
+            current_vec = apply_layer_operations(current_vec, layer_ops, self.num_qubits)
+            states.append(QuantumState(amplitudes=current_vec, num_qubits=self.num_qubits))
         return states
 
     @staticmethod
@@ -403,61 +446,82 @@ class GateSequenceSolver:
         timed_out = False
         steps_checked = 0
 
-        frontier: deque[Tuple[Tuple[complex, ...], List[LayerOperations]]] = deque(
-            [(start.amplitudes, [])]
-        )
-        visited_layers: Dict[int, set[AmplitudeKey]] = {0: {self._state_key(start.amplitudes)}}
+        # Layer-by-layer search minimizing (layers_used, total_added_gates)
+        frontier: Dict[AmplitudeKey, Tuple[Tuple[complex, ...], List[LayerOperations], int]] = {
+            self._state_key(start.amplitudes): (start.amplitudes, [], 0)
+        }
         best_state = start.copy()
         best_layers: List[LayerOperations] = []
         best_distance = initial_distance
 
-        while frontier and not timed_out:
-            state_vector, applied_layers = frontier.popleft()
-            depth = len(applied_layers)
-            if depth >= max_layers:
-                continue
+        for depth in range(max_layers):
+            if not frontier or timed_out:
+                break
 
-            for layer_ops in self._layer_combinations_for_depth(depth):
-                if (steps_checked & 0xFF) == 0:
-                    if cancel_event is not None and cancel_event.is_set():
-                        timed_out = True
+            layer_candidates = self._layer_combinations_for_depth(depth)
+            ordered_frontier = sorted(frontier.values(), key=lambda entry: entry[2])
+            next_frontier: Dict[
+                AmplitudeKey, Tuple[Tuple[complex, ...], List[LayerOperations], int]
+            ] = {}
+            best_solution_cost: Optional[int] = None
+            best_solution_layers: Optional[List[LayerOperations]] = None
+
+            for state_vector, applied_layers, current_cost in ordered_frontier:
+                if timed_out:
+                    break
+                if best_solution_cost is not None and current_cost >= best_solution_cost:
+                    break
+
+                for layer_ops, layer_added_cost in layer_candidates:
+                    if (steps_checked & 0xFF) == 0:
+                        if cancel_event is not None and cancel_event.is_set():
+                            timed_out = True
+                            break
+                        if deadline is not None and time.monotonic() >= deadline:
+                            timed_out = True
+                            break
+                    steps_checked += 1
+
+                    new_cost = current_cost + layer_added_cost
+                    if best_solution_cost is not None and new_cost >= best_solution_cost:
                         break
-                    if deadline is not None and time.monotonic() >= deadline:
-                        timed_out = True
-                        break
-                steps_checked += 1
 
-                new_vector = self._apply_layer(state_vector, layer_ops)
-                new_state = QuantumState.from_amplitudes(new_vector, normalise=True)
-                new_distance = new_state.distance(target)
-                new_layers = applied_layers + [layer_ops]
-                if new_distance < best_distance - self.tolerance * 0.1:
-                    best_distance = new_distance
-                    best_state = new_state
-                    best_layers = list(new_layers)
+                    new_vector = self._apply_layer(state_vector, layer_ops)
+                    new_state = QuantumState.from_amplitudes(new_vector, normalise=True)
+                    new_distance = new_state.distance(target)
+                    new_layers = applied_layers + [layer_ops]
+                    if new_distance < best_distance - self.tolerance * 0.1:
+                        best_distance = new_distance
+                        best_state = new_state
+                        best_layers = list(new_layers)
 
-                if new_distance <= self.tolerance and self._fixed_layers_satisfied(len(new_layers)):
-                    final_layers = self._pad_layers(new_layers, max_layers=max_layers)
-                    states = self._evolve_layer_states(start, final_layers)
-                    final_state = states[-1] if states else start.copy()
-                    final_distance = final_state.distance(target)
-                    return SolverResult(
-                        success=True,
-                        sequence=self._flatten_layers(final_layers),
-                        layers_used=len(new_layers),
-                        final_state=final_state,
-                        distance=final_distance,
-                        states=states,
-                        layer_operations=final_layers,
-                    )
+                    if new_distance <= self.tolerance and self._fixed_layers_satisfied(depth + 1):
+                        best_solution_cost = new_cost
+                        best_solution_layers = new_layers
+                        continue
 
-                next_depth = len(new_layers)
-                if next_depth < max_layers:
-                    key = self._state_key(new_state.amplitudes)
-                    layer_bucket = visited_layers.setdefault(next_depth, set())
-                    if key not in layer_bucket:
-                        layer_bucket.add(key)
-                        frontier.append((new_state.amplitudes, new_layers))
+                    if best_solution_cost is None and depth + 1 < max_layers:
+                        key = self._state_key(new_state.amplitudes)
+                        existing = next_frontier.get(key)
+                        if existing is None or new_cost < existing[2]:
+                            next_frontier[key] = (new_state.amplitudes, new_layers, new_cost)
+
+            if best_solution_layers is not None:
+                final_layers = self._pad_layers(best_solution_layers, max_layers=max_layers)
+                states = self._evolve_layer_states(start, final_layers)
+                final_state = states[-1] if states else start.copy()
+                final_distance = final_state.distance(target)
+                return SolverResult(
+                    success=True,
+                    sequence=self._flatten_layers(final_layers),
+                    layers_used=len(best_solution_layers),
+                    final_state=final_state,
+                    distance=final_distance,
+                    states=states,
+                    layer_operations=final_layers,
+                )
+
+            frontier = next_frontier
 
         states = self._evolve_layer_states(start, best_layers)
         final_state = states[-1] if states else best_state

@@ -10,6 +10,7 @@
     SX: "var(--gate-SX)",
     T: "var(--gate-T)",
     I: "var(--gate-I)",
+    CTRL: "var(--gate-CNOT)",
     CNOT: "var(--gate-CNOT)",
   };
 
@@ -22,6 +23,7 @@
     { name: "SX", num_qubits: 1, description: "√X" },
     { name: "T", num_qubits: 1, description: "T (π/4)" },
     { name: "I", num_qubits: 1, description: "Identity" },
+    { name: "CTRL", num_qubits: 2, description: "Control dot (●)" },
     { name: "CNOT", num_qubits: 2, description: "Controlled-NOT" },
   ];
 
@@ -500,7 +502,7 @@
     state.solution = null;
     state.solutionStale = false;
     state.inspectedStep = 0;
-    if (state.activeTool === "CNOT" && numQubits < 2) {
+    if ((state.activeTool === "CNOT" || state.activeTool === "CTRL") && numQubits < 2) {
       state.activeTool = "H";
     }
     if (sourceLabel) {
@@ -547,9 +549,11 @@
 
     if (clamped < 2) {
       state.globalGates.delete("CNOT");
-      if (state.activeTool === "CNOT") state.activeTool = "H";
+      state.globalGates.delete("CTRL");
+      if (state.activeTool === "CNOT" || state.activeTool === "CTRL") state.activeTool = "H";
       for (const [, set] of state.layerConstraints) {
         set.delete("CNOT");
+        set.delete("CTRL");
       }
     }
 
@@ -849,15 +853,15 @@
   }
 
   function describeOp(op) {
-    return op.gate === "CNOT"
-      ? `CNOT q${op.targets[0]}→q${op.targets[1]}`
-      : `${op.gate} q${op.targets[0]}`;
+    if (op.gate === "CNOT") return `CNOT q${op.targets[0]}→q${op.targets[1]}`;
+    if (op.gate === "CTRL") return `● CTRL q${op.targets[0]}`;
+    return `${op.gate} q${op.targets[0]}`;
   }
 
   function describeOpCompact(op) {
-    return op.gate === "CNOT"
-      ? `CX(${op.targets[0]}→${op.targets[1]})`
-      : `${op.gate}(q${op.targets[0]})`;
+    if (op.gate === "CNOT") return `CX(${op.targets[0]}→${op.targets[1]})`;
+    if (op.gate === "CTRL") return `●(q${op.targets[0]})`;
+    return `${op.gate}(q${op.targets[0]})`;
   }
 
   function renderCircuitGrid() {
@@ -960,6 +964,23 @@
           pill.textContent = "CTRL";
           cell.appendChild(pill);
         } else {
+          // Draw vertical layer-control connector when CTRL dot(s) gate this layer
+          const allLayerOps = fixedOps.concat(extraSolvedOps);
+          const ctrlOpsInLayer = allLayerOps.filter((op) => op.gate === "CTRL");
+          if (ctrlOpsInLayer.length > 0 && allLayerOps.length > ctrlOpsInLayer.length) {
+            const qubitsInLayer = allLayerOps.flatMap((op) => op.targets);
+            const top = Math.min(...qubitsInLayer);
+            const bottom = Math.max(...qubitsInLayer);
+            if (q >= top && q <= bottom && top !== bottom) {
+              const allCtrlFixed = ctrlOpsInLayer.every((c) => fixedOps.includes(c));
+              const line = document.createElement("div");
+              line.className = `cnot-vline${allCtrlFixed ? "" : " solved-line"}`;
+              if (q === top) line.classList.add("dir-down");
+              else if (q === bottom) line.classList.add("dir-up");
+              else line.classList.add("dir-through");
+              cell.appendChild(line);
+            }
+          }
           for (const op of fixedOps) {
             renderOpInCell(cell, op, q, true, state.solutionStale);
           }
@@ -980,6 +1001,14 @@
   }
 
   function renderOpInCell(cell, op, qubit, isFixed, isStale) {
+    if (op.gate === "CTRL" && op.targets.includes(qubit)) {
+      const dot = document.createElement("div");
+      dot.className = `cnot-ctrl-dot${isFixed ? "" : " is-solved"}${!isFixed && isStale ? " is-stale" : ""}`;
+      dot.title = `${isFixed ? "Fixed" : "Solved"}: Control (●) on q${qubit} — turns all other gates in this layer OFF unless q${qubit} is |1⟩`;
+      cell.appendChild(dot);
+      return;
+    }
+
     if (op.gate === "CNOT" && op.targets.length === 2) {
       const [ctrl, tgt] = op.targets;
       const top = Math.min(ctrl, tgt);
@@ -1485,6 +1514,7 @@
     const gatesDiv = document.createElement("div");
     gatesDiv.className = "builder-gates";
     for (const gate of validGatesForCurrentQubits()) {
+      if (gate.name === "CTRL") continue;
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "gate-pill active";
@@ -1987,23 +2017,19 @@
 
     $("targetFromFixedBtn").addEventListener("click", async () => {
       const steps = [...state.fixedGates.keys()].sort((a, b) => a - b);
-      const operations = [];
-      for (const step of steps) {
-        for (const op of state.fixedGates.get(step) || []) {
-          operations.push(op);
-        }
-      }
+      const layers = steps.map((step) => state.fixedGates.get(step) || []).filter((l) => l.length > 0);
+      const totalOps = layers.reduce((acc, l) => acc + l.length, 0);
       try {
         const resp = await apiPost("/api/simulate", {
           num_qubits: state.numQubits,
           initial_state: state.initialState,
-          operations,
+          layers,
         });
         state.builderOps.target = [];
         setStateArray("target", resp.final_state.amplitudes);
         showToast(
-          operations.length
-            ? `Computed Target from ${operations.length} fixed gate(s)`
+          totalOps
+            ? `Computed Target from ${totalOps} fixed gate(s)`
             : "No fixed gates pinned — copied Initial state",
           "success"
         );
@@ -2189,6 +2215,7 @@
         q: "SX",
         t: "T",
         i: "I",
+        k: "CTRL",
         c: "CNOT",
         e: "ERASE",
         backspace: "ERASE",
@@ -2196,7 +2223,7 @@
       };
       const mapped = keyMap[ev.key.toLowerCase()];
       if (mapped) {
-        if (mapped === "CNOT" && state.numQubits < 2) return;
+        if ((mapped === "CNOT" || mapped === "CTRL") && state.numQubits < 2) return;
         state.activeTool = mapped;
         state.pendingCnot = null;
         renderToolPalette();

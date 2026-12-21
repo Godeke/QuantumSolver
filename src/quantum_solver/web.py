@@ -14,7 +14,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 from urllib.parse import unquote, urlparse
 import webbrowser
 
-from .config import parse_amplitudes, parse_config, simulate_operations, solve_config
+from .config import parse_amplitudes, parse_config, simulate_layers, simulate_operations, solve_config
 from .gates import SUPPORTED_GATES
 from .persistence import amplitudes_to_pairs, result_to_payload
 from .state import QuantumState
@@ -23,7 +23,7 @@ from .timeline import render_timeline
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 STANDALONE_DIR = Path(__file__).resolve().parents[2] / "docs"
-GATE_ORDER = ("H", "X", "Y", "Z", "S", "SX", "T", "I", "CNOT")
+GATE_ORDER = ("H", "X", "Y", "Z", "S", "SX", "T", "I", "CTRL", "CNOT")
 GATE_DESCRIPTIONS = {
     "H": "Hadamard — creates equal superposition",
     "X": "Pauli-X — bit flip (NOT)",
@@ -33,7 +33,8 @@ GATE_DESCRIPTIONS = {
     "SX": "√X gate — π/2 X-rotation",
     "T": "T gate — π/4 Z-rotation",
     "I": "Identity — no-op / pad step",
-    "CNOT": "Controlled-NOT — flips target when control is |1⟩",
+    "CTRL": "Control dot (●) — turns all other gates in the same layer OFF unless this qubit is |1⟩",
+    "CNOT": "Controlled-NOT — flips target when control is |1⟩ (also enables layer controls)",
 }
 SAFE_EXAMPLE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.json$")
 MAX_BODY_BYTES = 1_048_576  # 1 MiB
@@ -65,7 +66,8 @@ def _gate_metadata() -> List[Dict[str, Any]]:
     return [
         {
             "name": name,
-            "num_qubits": SUPPORTED_GATES[name].num_qubits,
+            "num_qubits": 2 if name == "CTRL" else SUPPORTED_GATES[name].num_qubits,
+            "arity": SUPPORTED_GATES[name].num_qubits,
             "description": GATE_DESCRIPTIONS.get(name, name),
         }
         for name in ordered_names
@@ -345,6 +347,38 @@ class QuantumSolverRequestHandler(BaseHTTPRequestHandler):
             self._send_error_json(
                 "Simulation requires a positive integer 'num_qubits'.",
                 HTTPStatus.BAD_REQUEST,
+            )
+            return
+
+        raw_layers = body.get("layers")
+        if raw_layers is not None:
+            if not isinstance(raw_layers, list):
+                self._send_error_json("'layers' must be a list of operation lists.", HTTPStatus.BAD_REQUEST)
+                return
+            try:
+                initial_state = parse_amplitudes(body.get("initial_state"), "initial")
+                layer_steps = simulate_layers(num_qubits, initial_state, raw_layers)
+            except ValueError as exc:
+                self._send_error_json(str(exc), HTTPStatus.BAD_REQUEST)
+                return
+
+            final_state = layer_steps[-1][1] if layer_steps else initial_state
+            self._send_json(
+                {
+                    "initial_state": _state_to_dict(initial_state),
+                    "final_state": _state_to_dict(final_state),
+                    "steps": [
+                        {
+                            "layer": index,
+                            "operations": [
+                                {"gate": op.gate.name, "targets": list(op.targets)}
+                                for op in layer_ops
+                            ],
+                            "state": _state_to_dict(state),
+                        }
+                        for index, (layer_ops, state) in enumerate(layer_steps, start=1)
+                    ],
+                }
             )
             return
 

@@ -230,6 +230,49 @@ class GateSequenceSolverTest(unittest.TestCase):
         serial_result = serial_solver.solve(start, target, max_layers=4)
         self.assertFalse(serial_result.success)
 
+    def test_layer_ctrl_turns_off_all_gates_in_layer_when_control_zero(self) -> None:
+        from quantum_solver.gates import apply_layer_operations
+
+        ops = (
+            GateOperation(SUPPORTED_GATES["CTRL"], (0,)),
+            GateOperation(SUPPORTED_GATES["X"], (1,)),
+            GateOperation(SUPPORTED_GATES["Y"], (2,)),
+        )
+        # Control q0 = 0 -> state |000> stays |000>
+        s0 = QuantumState.from_amplitudes([1.0] + [0.0] * 7)
+        out0 = apply_layer_operations(s0.amplitudes, ops, 3)
+        self.assertEqual(out0, s0.amplitudes)
+
+        # Control q0 = 1 -> state |001> gets X q1 and Y q2 -> +i|111>
+        s1 = QuantumState.from_amplitudes([0.0, 1.0] + [0.0] * 6)
+        out1 = apply_layer_operations(s1.amplitudes, ops, 3)
+        self.assertAlmostEqual(out1[7].imag, 1.0, places=7)
+        self.assertAlmostEqual(out1[7].real, 0.0, places=7)
+
+    def test_five_layer_fixed_y_puzzle_finds_optimal_three_gate_solution(self) -> None:
+        start = QuantumState.from_amplitudes([1.0] + [0.0] * 7)
+        target = QuantumState.from_amplitudes([1.0] + [0.0] * 7)
+        fixed = {
+            0: (GateOperation(SUPPORTED_GATES["Y"], (2,)),),
+            1: (GateOperation(SUPPORTED_GATES["Y"], (1,)),),
+            2: (GateOperation(SUPPORTED_GATES["Y"], (0,)),),
+            3: (GateOperation(SUPPORTED_GATES["Y"], (1,)),),
+            4: (GateOperation(SUPPORTED_GATES["Y"], (2,)),),
+        }
+        solver = GateSequenceSolver(
+            num_qubits=3,
+            allowed_gates=["X", "CNOT", "Y"],
+            fixed_operations=fixed,
+            default_layer_gate_allowlist=["X", "CNOT"],
+            parallel_layers=True,
+        )
+        result = solver.solve(start, target, max_layers=5)
+        self.assertTrue(result.success)
+        self.assertEqual(result.layers_used, 5)
+        self.assertAlmostEqual(result.distance, 0.0, places=7)
+        added_gates = sum(len(layer) for layer in result.layer_operations) - 5
+        self.assertEqual(added_gates, 3)
+
 
 if __name__ == "__main__":
     unittest.main()

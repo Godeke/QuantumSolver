@@ -192,6 +192,35 @@ class JsSolverParityTest(unittest.TestCase):
             js_payload["final_state"]["amplitudes"],
         )
 
+    def test_five_layer_fixed_y_ctrl_optimal_three_gate_parity(self) -> None:
+        cfg = {
+            "num_qubits": 3,
+            "layers": 5,
+            "initial_state": [[1, 0]] + [[0, 0]] * 7,
+            "target_state": [[1, 0]] + [[0, 0]] * 7,
+            "fixed_gates": [
+                {"step": 1, "gate": "Y", "targets": [2]},
+                {"step": 2, "gate": "Y", "targets": [1]},
+                {"step": 3, "gate": "Y", "targets": [0]},
+                {"step": 4, "gate": "Y", "targets": [1]},
+                {"step": 5, "gate": "Y", "targets": [2]},
+            ],
+            "global_allowed_gates": ["X", "CNOT"],
+            "tolerance": 1e-6,
+        }
+        py_res = solve_config(parse_config(cfg), timeout_seconds=10.0)
+        py_payload = result_to_payload(py_res)
+        js_out = self._solve_js(cfg, timeout_seconds=10.0)
+        js_payload = js_out["result"]
+
+        self.assertTrue(py_payload["success"])
+        self.assertTrue(js_payload["success"])
+        self.assertEqual(py_payload["layers_used"], 5)
+        self.assertEqual(py_payload["layers"], js_payload["layers"])
+        added_gates = sum(len(layer) for layer in js_payload["layers"]) - 5
+        self.assertEqual(added_gates, 3)
+        self.assertAlmostEqual(js_payload["distance"], 0.0, places=7)
+
 
 if __name__ == "__main__":
     unittest.main()

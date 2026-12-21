@@ -23,7 +23,7 @@
       ? () => performance.now()
       : () => Date.now();
 
-  const GATE_ORDER = ["H", "X", "Y", "Z", "S", "SX", "T", "I", "CNOT"];
+  const GATE_ORDER = ["H", "X", "Y", "Z", "S", "SX", "T", "I", "CTRL", "CNOT"];
   const GATE_DESCRIPTIONS = {
     H: "Hadamard — creates equal superposition",
     X: "Pauli-X — bit flip (NOT)",
@@ -33,7 +33,8 @@
     SX: "√X gate — π/2 X-rotation",
     T: "T gate — π/4 Z-rotation",
     I: "Identity — no-op / pad step",
-    CNOT: "Controlled-NOT — flips target when control is |1⟩",
+    CTRL: "Control dot (●) — turns all other gates in the same layer OFF unless this qubit is |1⟩",
+    CNOT: "Controlled-NOT — flips target when control is |1⟩ (also enables layer controls)",
   };
 
   // --- Gate Definitions ---
@@ -103,6 +104,11 @@
     [[0, 0], [1, 0]],
   ]);
 
+  const CTRL_GATE = createGate("CTRL", 1, [
+    [[1, 0], [0, 0]],
+    [[0, 0], [1, 0]],
+  ]);
+
   const CNOT_GATE = createGate("CNOT", 2, [
     [[1, 0], [0, 0], [0, 0], [0, 0]],
     [[0, 0], [1, 0], [0, 0], [0, 0]],
@@ -119,13 +125,15 @@
     SX: SX_GATE,
     T: T_GATE,
     I: ID_GATE,
+    CTRL: CTRL_GATE,
     CNOT: CNOT_GATE,
   });
 
   function getGateMetadata() {
     return GATE_ORDER.filter((name) => Boolean(SUPPORTED_GATES[name])).map((name) => ({
       name,
-      num_qubits: SUPPORTED_GATES[name].numQubits,
+      num_qubits: name === "CTRL" ? 2 : SUPPORTED_GATES[name].numQubits,
+      arity: SUPPORTED_GATES[name].numQubits,
       description: GATE_DESCRIPTIONS[name] || name,
     }));
   }
@@ -248,6 +256,40 @@
       }
     }
     return result;
+  }
+
+  function applyLayerFlat(vec, layerOps, numQubits) {
+    let ctrlMask = 0;
+    const targetOps = [];
+    for (let i = 0; i < layerOps.length; i++) {
+      const op = layerOps[i];
+      if (op.gate.name === "CTRL") {
+        for (let j = 0; j < op.targets.length; j++) {
+          ctrlMask |= 1 << op.targets[j];
+        }
+      } else {
+        targetOps.push(op);
+      }
+    }
+
+    if (targetOps.length === 0) return vec;
+
+    let transformed = vec;
+    for (let i = 0; i < targetOps.length; i++) {
+      const op = targetOps[i];
+      transformed = applyGateFlat(transformed, op.gate, op.targets, numQubits);
+    }
+
+    if (ctrlMask === 0) return transformed;
+
+    const dim = 1 << numQubits;
+    const out = new Float64Array(vec.length);
+    for (let idx = 0; idx < dim; idx++) {
+      const src = (idx & ctrlMask) === ctrlMask ? transformed : vec;
+      out[idx * 2] = src[idx * 2];
+      out[idx * 2 + 1] = src[idx * 2 + 1];
+    }
+    return out;
   }
 
   // --- State Vector Helpers ---
@@ -785,15 +827,26 @@
 
     _buildParallelCombinations(fixedOps, allowedOps) {
       let usedMask = 0;
+      let fixedHasTarget = false;
+      let fixedHasCtrl = false;
       for (const op of fixedOps) {
+        if (op.gate.name === "CTRL") fixedHasCtrl = true;
+        else if (op.gate.name !== "I") fixedHasTarget = true;
         for (const t of op.targets) {
           usedMask |= 1 << t;
         }
       }
 
       const opOrder = new Map();
+      let nextOrderIdx = allowedOps.length;
+      const allowCtrl =
+        this.numQubits >= 2 &&
+        allowedOps.some((op) => op.gate.name === "CTRL" || op.gate.name === "CNOT");
+
       let identityOp = null;
       const opsByMinQubit = Array.from({ length: this.numQubits }, () => []);
+      const seenKeys = new Set();
+
       for (let i = 0; i < allowedOps.length; i++) {
         const op = allowedOps[i];
         opOrder.set(op.key, i);
@@ -801,6 +854,7 @@
           if (!identityOp) identityOp = op;
           continue;
         }
+        if (op.gate.name === "CTRL" && this.numQubits < 2) continue;
         let opMask = 0;
         let minQ = op.targets[0];
         for (const t of op.targets) {
@@ -808,16 +862,32 @@
           if (t < minQ) minQ = t;
         }
         if (opMask & usedMask) continue;
+        if (seenKeys.has(op.key)) continue;
+        seenKeys.add(op.key);
         opsByMinQubit[minQ].push({ op, mask: opMask });
+      }
+
+      if (allowCtrl) {
+        const ctrlGate = SUPPORTED_GATES.CTRL;
+        for (let qubit = 0; qubit < this.numQubits; qubit++) {
+          const bit = 1 << qubit;
+          if (bit & usedMask) continue;
+          const ctrlOp = createOperation(ctrlGate, [qubit]);
+          if (seenKeys.has(ctrlOp.key)) continue;
+          seenKeys.add(ctrlOp.key);
+          opOrder.set(ctrlOp.key, nextOrderIdx++);
+          opsByMinQubit[qubit].push({ op: ctrlOp, mask: bit });
+        }
       }
 
       const combos = [];
       const chosen = [];
       const numQubits = this.numQubits;
 
-      function backtrack(qubit, mask) {
+      function backtrack(qubit, mask, hasTarget, hasCtrl) {
         if (qubit >= numQubits) {
           if (fixedOps.length > 0 || chosen.length > 0) {
+            if (hasCtrl && !hasTarget) return;
             const combined = fixedOps.concat(chosen);
             combined.sort((a, b) => Math.min(...a.targets) - Math.min(...b.targets));
             const orderKey = chosen.map((op) => opOrder.get(op.key));
@@ -833,27 +903,33 @@
         }
 
         if (mask & (1 << qubit)) {
-          backtrack(qubit + 1, mask);
+          backtrack(qubit + 1, mask, hasTarget, hasCtrl);
           return;
         }
 
-        backtrack(qubit + 1, mask);
+        backtrack(qubit + 1, mask, hasTarget, hasCtrl);
 
         const candidates = opsByMinQubit[qubit];
         for (let i = 0; i < candidates.length; i++) {
           const item = candidates[i];
           if (item.mask & mask) continue;
+          const isCtrl = item.op.gate.name === "CTRL";
           chosen.push(item.op);
-          backtrack(qubit + 1, mask | item.mask);
+          backtrack(
+            qubit + 1,
+            mask | item.mask,
+            hasTarget || (!isCtrl && item.op.gate.name !== "I"),
+            hasCtrl || isCtrl
+          );
           chosen.pop();
         }
       }
 
-      backtrack(0, usedMask);
+      backtrack(0, usedMask, fixedHasTarget, fixedHasCtrl);
       combos.sort(
         (a, b) => a.added - b.added || compareNumberArrays(a.orderKey, b.orderKey)
       );
-      return combos.map((c) => c.ops);
+      return combos.map((c) => ({ ops: c.ops, added: c.added }));
     }
 
     _layerCombinationsForDepth(depth) {
@@ -866,7 +942,9 @@
           this._defaultLayerCombinations =
             this.parallelLayers && this.numQubits > 1
               ? this._buildParallelCombinations([], allowed)
-              : allowed.map((op) => [op]);
+              : allowed
+                  .filter((op) => op.gate.name !== "CTRL")
+                  .map((op) => ({ ops: [op], added: 1 }));
         }
         return this._defaultLayerCombinations;
       }
@@ -879,21 +957,18 @@
       if (this.parallelLayers && this.numQubits > 1) {
         result = this._buildParallelCombinations(fixedOps || [], allowed);
       } else if (fixedOps) {
-        result = [fixedOps];
+        result = [{ ops: fixedOps, added: 0 }];
       } else {
-        result = allowed.map((op) => [op]);
+        result = allowed
+          .filter((op) => op.gate.name !== "CTRL")
+          .map((op) => ({ ops: [op], added: 1 }));
       }
       this._layerCombinationsCache.set(depth, result);
       return result;
     }
 
     _applyLayerFlat(vec, layerOps) {
-      let current = vec;
-      for (let i = 0; i < layerOps.length; i++) {
-        const op = layerOps[i];
-        current = applyGateFlat(current, op.gate, op.targets, this.numQubits);
-      }
-      return current;
+      return applyLayerFlat(vec, layerOps, this.numQubits);
     }
 
     _selectIdentityForLayer(depth) {
@@ -995,95 +1070,102 @@
       let timedOut = false;
       let nodesVisited = 0;
 
-      // Head-indexed queue for O(1) dequeue
-      let queue = [{ vec: startVec, layers: [] }];
-      let head = 0;
-
-      const visitedLayers = new Map();
-      visitedLayers.set(0, new Set([this._stateKey(startVec)]));
+      // Layer-by-layer search minimizing (layersUsed, totalAddedGates)
+      let frontier = new Map();
+      frontier.set(this._stateKey(startVec), { vec: startVec, layers: [], cost: 0 });
 
       let bestVec = startVec;
       let bestLayers = [];
       let bestDistance = initialDistance;
 
-      while (head < queue.length && !timedOut) {
-        const node = queue[head++];
-        if (head > 8192 && head * 2 > queue.length) {
-          queue = queue.slice(head);
-          head = 0;
-        }
+      for (let depth = 0; depth < maxLayers; depth++) {
+        if (frontier.size === 0 || timedOut) break;
 
-        const depth = node.layers.length;
-        if (depth >= maxLayers) continue;
+        const layerCandidates = this._layerCombinationsForDepth(depth);
+        const orderedFrontier = [...frontier.values()].sort((a, b) => a.cost - b.cost);
+        const nextFrontier = new Map();
+        let bestSolutionCost = null;
+        let bestSolutionLayers = null;
 
-        const layerCombos = this._layerCombinationsForDepth(depth);
-        for (let i = 0; i < layerCombos.length; i++) {
-          if ((nodesVisited & 0xff) === 0) {
-            const currentMs = nowMs();
-            if (deadlineMs !== null && currentMs >= deadlineMs) {
-              timedOut = true;
-              break;
+        for (let f = 0; f < orderedFrontier.length; f++) {
+          if (timedOut) break;
+          const node = orderedFrontier[f];
+          if (bestSolutionCost !== null && node.cost >= bestSolutionCost) break;
+
+          for (let i = 0; i < layerCandidates.length; i++) {
+            if ((nodesVisited & 0xff) === 0) {
+              const currentMs = nowMs();
+              if (deadlineMs !== null && currentMs >= deadlineMs) {
+                timedOut = true;
+                break;
+              }
+              if (onProgress && currentMs - lastProgressMs >= 150) {
+                lastProgressMs = currentMs;
+                onProgress({
+                  nodesVisited,
+                  depth,
+                  bestDistance,
+                  elapsedMs: currentMs - startMs,
+                });
+              }
             }
-            if (onProgress && currentMs - lastProgressMs >= 150) {
-              lastProgressMs = currentMs;
-              onProgress({
-                nodesVisited,
-                depth,
-                bestDistance,
-                elapsedMs: currentMs - startMs,
-              });
+            nodesVisited++;
+
+            const candidate = layerCandidates[i];
+            const newCost = node.cost + candidate.added;
+            if (bestSolutionCost !== null && newCost >= bestSolutionCost) break;
+
+            const layerOps = candidate.ops;
+            const applied = this._applyLayerFlat(node.vec, layerOps);
+            const newVec = normaliseFlat(applied);
+            const newDistance = distanceFlat(newVec, targetVec);
+            const newLayers = node.layers.concat([layerOps]);
+
+            if (newDistance < bestDistance - this.tolerance * 0.1) {
+              bestDistance = newDistance;
+              bestVec = newVec;
+              bestLayers = newLayers.slice();
             }
-          }
-          nodesVisited++;
 
-          const layerOps = layerCombos[i];
-          const applied = this._applyLayerFlat(node.vec, layerOps);
-          const newVec = normaliseFlat(applied);
-          const newDistance = distanceFlat(newVec, targetVec);
-          const newLayers = node.layers.concat([layerOps]);
-
-          if (newDistance < bestDistance - this.tolerance * 0.1) {
-            bestDistance = newDistance;
-            bestVec = newVec;
-            bestLayers = newLayers.slice();
-          }
-
-          if (
-            newDistance <= this.tolerance &&
-            this._fixedLayersSatisfied(newLayers.length)
-          ) {
-            const finalLayers = this._padLayers(newLayers, maxLayers);
-            const states = this._evolveLayerStates(startVec, finalLayers);
-            const finalState =
-              states.length > 0 ? states[states.length - 1] : new Float64Array(startVec);
-            const finalDistance = distanceFlat(finalState, targetVec);
-            return {
-              success: true,
-              sequence: this._flattenLayers(finalLayers),
-              layerOperations: finalLayers,
-              layersUsed: newLayers.length,
-              finalState,
-              distance: finalDistance,
-              states,
-              timedOut: false,
-              nodesVisited,
-            };
-          }
-
-          const nextDepth = newLayers.length;
-          if (nextDepth < maxLayers) {
-            const key = this._stateKey(newVec);
-            let bucket = visitedLayers.get(nextDepth);
-            if (!bucket) {
-              bucket = new Set();
-              visitedLayers.set(nextDepth, bucket);
+            if (
+              newDistance <= this.tolerance &&
+              this._fixedLayersSatisfied(depth + 1)
+            ) {
+              bestSolutionCost = newCost;
+              bestSolutionLayers = newLayers;
+              continue;
             }
-            if (!bucket.has(key)) {
-              bucket.add(key);
-              queue.push({ vec: newVec, layers: newLayers });
+
+            if (bestSolutionCost === null && depth + 1 < maxLayers) {
+              const key = this._stateKey(newVec);
+              const existing = nextFrontier.get(key);
+              if (!existing || newCost < existing.cost) {
+                nextFrontier.set(key, { vec: newVec, layers: newLayers, cost: newCost });
+              }
             }
           }
         }
+
+        if (bestSolutionLayers !== null) {
+          const finalLayers = this._padLayers(bestSolutionLayers, maxLayers);
+          const states = this._evolveLayerStates(startVec, finalLayers);
+          const finalState =
+            states.length > 0 ? states[states.length - 1] : new Float64Array(startVec);
+          const finalDistance = distanceFlat(finalState, targetVec);
+          return {
+            success: true,
+            sequence: this._flattenLayers(finalLayers),
+            layerOperations: finalLayers,
+            layersUsed: bestSolutionLayers.length,
+            finalState,
+            distance: finalDistance,
+            states,
+            timedOut: false,
+            nodesVisited,
+          };
+        }
+
+        frontier = nextFrontier;
       }
 
       const states = this._evolveLayerStates(startVec, bestLayers);
@@ -1134,6 +1216,21 @@
     const center = Math.floor(width / 2);
     const wires = Array.from({ length: numQubits }, () => Array(width).fill("─"));
 
+    const hasCtrl = ops.some((op) => op.gate.name === "CTRL");
+    if (hasCtrl) {
+      const allQubits = [];
+      for (const op of ops) {
+        for (const q of op.targets) allQubits.push(q);
+      }
+      if (allQubits.length >= 2) {
+        const top = Math.min(...allQubits);
+        const bottom = Math.max(...allQubits);
+        for (let idx = top + 1; idx < bottom; idx++) {
+          if (wires[idx][center] === "─") wires[idx][center] = "│";
+        }
+      }
+    }
+
     for (const operation of ops) {
       if (operation.gate.numQubits === 2 && operation.gate.name.toUpperCase() === "CNOT") {
         const [control, target] = operation.targets;
@@ -1146,7 +1243,9 @@
     }
 
     for (const operation of ops) {
-      if (operation.gate.numQubits === 1) {
+      if (operation.gate.name === "CTRL") {
+        wires[operation.targets[0]][center] = "●";
+      } else if (operation.gate.numQubits === 1) {
         const target = operation.targets[0];
         wires[target][center] = operation.gate.name.slice(0, 1) || "?";
       } else if (operation.gate.name.toUpperCase() === "CNOT") {
@@ -1291,19 +1390,48 @@
     };
   }
 
-  function simulateConfig({ num_qubits, initial_state, operations = [] }) {
+  function simulateConfig({ num_qubits, initial_state, operations = [], layers = null }) {
     const numQubits = Number(num_qubits);
     if (!Number.isInteger(numQubits) || numQubits <= 0) {
       throw new Error("Simulation requires a positive integer 'num_qubits'.");
-    }
-    if (!Array.isArray(operations)) {
-      throw new Error("'operations' must be a list.");
     }
     const init = parseAmplitudes(initial_state, "initial");
     if (init.numQubits !== numQubits) {
       throw new Error(
         `State vector represents ${init.numQubits} qubits, expected ${numQubits}.`
       );
+    }
+
+    if (layers !== null && layers !== undefined) {
+      if (!Array.isArray(layers)) {
+        throw new Error("'layers' must be a list of operation lists.");
+      }
+      const steps = [];
+      let current = init.vec;
+      for (let i = 0; i < layers.length; i++) {
+        const rawLayer = layers[i];
+        if (!Array.isArray(rawLayer)) {
+          throw new Error(`Layer ${i + 1} must be a list of operations.`);
+        }
+        const parsedOps = rawLayer.map((rawOp) =>
+          parseOperation(rawOp, numQubits, `Layer ${i + 1}`)
+        );
+        current = applyLayerFlat(current, parsedOps, numQubits);
+        steps.push({
+          layer: i + 1,
+          operations: serializeOps(parsedOps),
+          state: flatToStatePayload(current, numQubits),
+        });
+      }
+      return {
+        initial_state: flatToStatePayload(init.vec, numQubits),
+        final_state: flatToStatePayload(current, numQubits),
+        steps,
+      };
+    }
+
+    if (!Array.isArray(operations)) {
+      throw new Error("'operations' must be a list.");
     }
 
     const steps = [];
