@@ -1,0 +1,58 @@
+{
+  "num_qubits": 1,
+  "layers": 8,
+  "initial_state": [
+    [
+      0.1,
+      0.75
+    ],
+    [
+      0.1,
+      0.75
+    ]
+  ],
+  "target_state": [
+    [
+      -0.53,
+      0.07
+    ],
+    [
+      -0.93,
+      0.03
+    ]
+  ],
+  "fixed_gates": [
+    {
+      "step": 1,
+      "gate": "T",
+      "targets": [
+        0
+      ]
+    },
+    {
+      "step": 2,
+      "gate": "H",
+      "targets": [
+        0
+      ]
+    },
+    {
+      "step": 3,
+      "gate": "T",
+      "targets": [
+        0
+      ]
+    }
+  ],
+  "global_allowed_gates": [
+    "H",
+    "X",
+    "Y",
+    "Z",
+    "S",
+    "SX",
+    "T",
+    "I"
+  ],
+  "tolerance": 1e-06
+}
