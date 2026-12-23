@@ -145,39 +145,41 @@
           <span class="palette-hint" id="paletteHint">Click any cell to pin · Right-click to clear · Click L# header for constraints</span>
         </div>
 
-        <div class="circuit-scroll">
-          <div id="circuitGrid" class="circuit-grid" tabindex="0" aria-label="Interactive qubit by layer circuit grid"></div>
-        </div>
-
-        <!-- Inline Layer Inspector -->
-        <div id="layerInspector" class="layer-inspector">
-          <div class="layer-inspector-empty" id="layerInspectorEmpty">
-            Click any layer header (<strong>L1</strong>, <strong>L2</strong>, …) to configure per-layer gate constraints or insert/remove steps.
+        <div class="circuit-workspace">
+          <div class="circuit-scroll">
+            <div id="circuitGrid" class="circuit-grid" tabindex="0" aria-label="Interactive layer by qubit circuit grid"></div>
           </div>
-          <div class="layer-inspector-content" id="layerInspectorContent" hidden>
-            <div class="inspector-top">
-              <div class="inspector-title">
-                <strong id="inspectorStepTitle">Layer 1</strong>
-                <span class="badge badge-subtle" id="inspectorStepStatus">Global gates</span>
-              </div>
-              <div class="inspector-step-actions">
-                <button id="insertBeforeBtn" class="btn btn-sm btn-ghost">+ Insert Before</button>
-                <button id="insertAfterBtn" class="btn btn-sm btn-ghost">+ Insert After</button>
-                <button id="duplicateLayerBtn" class="btn btn-sm btn-ghost">Duplicate</button>
-                <button id="deleteLayerBtn" class="btn btn-sm btn-danger-ghost">Delete Layer</button>
-                <button id="closeInspectorBtn" class="btn btn-sm btn-ghost" aria-label="Close layer inspector">✕</button>
-              </div>
-            </div>
 
-            <div class="inspector-body">
-              <div class="inspector-group">
-                <span class="field-label">Per-Layer Gate Allowlist</span>
-                <div class="inspector-constraint-controls">
-                  <label class="toggle-check">
-                    <input type="checkbox" id="layerCustomConstraintCheck">
-                    <span>Override global gates for this step</span>
-                  </label>
-                  <div id="layerConstraintGates" class="gate-toggle-row"></div>
+          <!-- Inline Layer Inspector -->
+          <div id="layerInspector" class="layer-inspector">
+            <div class="layer-inspector-empty" id="layerInspectorEmpty">
+              Click any layer row (<strong>L1</strong>, <strong>L2</strong>, …) to configure per-layer gate constraints or insert/remove steps.
+            </div>
+            <div class="layer-inspector-content" id="layerInspectorContent" hidden>
+              <div class="inspector-top">
+                <div class="inspector-title">
+                  <strong id="inspectorStepTitle">Layer 1</strong>
+                  <span class="badge badge-subtle" id="inspectorStepStatus">Global gates</span>
+                </div>
+                <div class="inspector-step-actions">
+                  <button id="insertBeforeBtn" class="btn btn-sm btn-ghost">+ Insert Before</button>
+                  <button id="insertAfterBtn" class="btn btn-sm btn-ghost">+ Insert After</button>
+                  <button id="duplicateLayerBtn" class="btn btn-sm btn-ghost">Duplicate</button>
+                  <button id="deleteLayerBtn" class="btn btn-sm btn-danger-ghost">Delete Layer</button>
+                  <button id="closeInspectorBtn" class="btn btn-sm btn-ghost" aria-label="Close layer inspector">✕</button>
+                </div>
+              </div>
+
+              <div class="inspector-body">
+                <div class="inspector-group">
+                  <span class="field-label">Per-Layer Gate Allowlist</span>
+                  <div class="inspector-constraint-controls">
+                    <label class="toggle-check">
+                      <input type="checkbox" id="layerCustomConstraintCheck">
+                      <span>Override global gates for this step</span>
+                    </label>
+                    <div id="layerConstraintGates" class="gate-toggle-row"></div>
+                  </div>
                 </div>
               </div>
             </div>

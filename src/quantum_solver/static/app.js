@@ -877,11 +877,11 @@
     if (state.pendingCnot) {
       hint.textContent = `CNOT control set at ${qLabel(state.pendingCnot.control)} on L${state.pendingCnot.step} — click target qubit in L${state.pendingCnot.step} (Esc to cancel)`;
     } else if (state.activeTool === "CNOT") {
-      hint.textContent = "CNOT tool: click control qubit, then click target qubit in the same column";
+      hint.textContent = "CNOT tool: click control qubit, then click target qubit in the same layer";
     } else if (state.activeTool === "ERASE") {
       hint.textContent = "Eraser tool: click any pinned gate to clear it";
     } else {
-      hint.textContent = `Active stamp: ${state.activeTool} · Click a cell to pin · Right-click to clear · Click L# header for constraints`;
+      hint.textContent = `Active stamp: ${state.activeTool} · Click a cell to pin · Right-click to clear · Click L# row for constraints`;
     }
   }
 
@@ -919,15 +919,23 @@
   function renderCircuitGrid() {
     const grid = $("circuitGrid");
     grid.innerHTML = "";
-    grid.style.gridTemplateColumns = `60px repeat(${state.layers}, minmax(62px, 1fr))`;
+    grid.style.gridTemplateColumns = `86px repeat(${state.numQubits}, minmax(62px, 84px))`;
 
     // Corner cell
     const corner = document.createElement("div");
     corner.className = "grid-corner";
-    corner.textContent = "Q \\ L";
+    corner.textContent = "L \\ Q";
     grid.appendChild(corner);
 
-    // Layer headers
+    // Top row: Qubit column headers
+    for (let q = 0; q < state.numQubits; q++) {
+      const qLabelEl = document.createElement("div");
+      qLabelEl.className = "qubit-label";
+      qLabelEl.textContent = qLabel(q);
+      grid.appendChild(qLabelEl);
+    }
+
+    // One row per layer (top-to-bottom time flow)
     for (let step = 1; step <= state.layers; step++) {
       const header = document.createElement("div");
       const isSelected = state.selectedLayer === step;
@@ -978,37 +986,27 @@
         renderLayerInspector();
       });
       grid.appendChild(header);
-    }
 
-    // Qubit rows
-    for (let q = 0; q < state.numQubits; q++) {
-      const qLabelEl = document.createElement("div");
-      qLabelEl.className = "qubit-label";
-      qLabelEl.textContent = qLabel(q);
-      grid.appendChild(qLabelEl);
+      const fixedQubits = new Set();
+      for (const op of fixedOpsForStep) {
+        for (const t of op.targets) fixedQubits.add(t);
+      }
+      const extraSolvedOps = solvedOpsForStep.filter(
+        (op) => !op.targets.some((t) => fixedQubits.has(t))
+      );
+      const allLayerOps = fixedOpsForStep.concat(extraSolvedOps);
+      const ctrlOpsInLayer = allLayerOps.filter((op) => op.gate === "CTRL");
 
-      for (let step = 1; step <= state.layers; step++) {
+      for (let q = 0; q < state.numQubits; q++) {
         const cell = document.createElement("div");
-        const isSelectedCol = state.selectedLayer === step;
-        const isInspectedCol = state.solution && state.inspectedStep === step;
         const isPendingCtrl =
           state.pendingCnot && state.pendingCnot.step === step && state.pendingCnot.control === q;
         const isPendingHint =
           state.pendingCnot && state.pendingCnot.step === step && state.pendingCnot.control !== q;
 
-        cell.className = `circuit-cell${isSelectedCol ? " selected-col" : ""}${isInspectedCol ? " inspected-col" : ""}${isPendingCtrl ? " cnot-pending-ctrl" : ""}${isPendingHint ? " cnot-target-hint" : ""}`;
+        cell.className = `circuit-cell${isSelected ? " selected-col" : ""}${isInspected ? " inspected-col" : ""}${isPendingCtrl ? " cnot-pending-ctrl" : ""}${isPendingHint ? " cnot-target-hint" : ""}`;
         cell.dataset.step = String(step);
         cell.dataset.qubit = String(q);
-
-        const fixedOps = state.fixedGates.get(step) || [];
-        const solvedOps = getSolvedOpsForStep(step);
-        const fixedQubits = new Set();
-        for (const op of fixedOps) {
-          for (const t of op.targets) fixedQubits.add(t);
-        }
-        const extraSolvedOps = solvedOps.filter(
-          (op) => !op.targets.some((t) => fixedQubits.has(t))
-        );
 
         if (isPendingCtrl) {
           const pill = document.createElement("span");
@@ -1016,24 +1014,22 @@
           pill.textContent = "CTRL";
           cell.appendChild(pill);
         } else {
-          // Draw vertical layer-control connector when CTRL dot(s) gate this layer
-          const allLayerOps = fixedOps.concat(extraSolvedOps);
-          const ctrlOpsInLayer = allLayerOps.filter((op) => op.gate === "CTRL");
+          // Draw horizontal layer-control connector when CTRL dot(s) gate this layer
           if (ctrlOpsInLayer.length > 0 && allLayerOps.length > ctrlOpsInLayer.length) {
             const qubitsInLayer = allLayerOps.flatMap((op) => op.targets);
-            const top = Math.min(...qubitsInLayer);
-            const bottom = Math.max(...qubitsInLayer);
-            if (q >= top && q <= bottom && top !== bottom) {
-              const allCtrlFixed = ctrlOpsInLayer.every((c) => fixedOps.includes(c));
+            const left = Math.min(...qubitsInLayer);
+            const right = Math.max(...qubitsInLayer);
+            if (q >= left && q <= right && left !== right) {
+              const allCtrlFixed = ctrlOpsInLayer.every((c) => fixedOpsForStep.includes(c));
               const line = document.createElement("div");
-              line.className = `cnot-vline${allCtrlFixed ? "" : " solved-line"}`;
-              if (q === top) line.classList.add("dir-down");
-              else if (q === bottom) line.classList.add("dir-up");
+              line.className = `cnot-hline${allCtrlFixed ? "" : " solved-line"}`;
+              if (q === left) line.classList.add("dir-right");
+              else if (q === right) line.classList.add("dir-left");
               else line.classList.add("dir-through");
               cell.appendChild(line);
             }
           }
-          for (const op of fixedOps) {
+          for (const op of fixedOpsForStep) {
             renderOpInCell(cell, op, q, true, state.solutionStale);
           }
           for (const op of extraSolvedOps) {
@@ -1063,13 +1059,13 @@
 
     if (op.gate === "CNOT" && op.targets.length === 2) {
       const [ctrl, tgt] = op.targets;
-      const top = Math.min(ctrl, tgt);
-      const bottom = Math.max(ctrl, tgt);
-      if (qubit >= top && qubit <= bottom) {
+      const left = Math.min(ctrl, tgt);
+      const right = Math.max(ctrl, tgt);
+      if (qubit >= left && qubit <= right) {
         const line = document.createElement("div");
-        line.className = `cnot-vline${isFixed ? "" : " solved-line"}`;
-        if (qubit === top) line.classList.add("dir-down");
-        else if (qubit === bottom) line.classList.add("dir-up");
+        line.className = `cnot-hline${isFixed ? "" : " solved-line"}`;
+        if (qubit === left) line.classList.add("dir-right");
+        else if (qubit === right) line.classList.add("dir-left");
         else line.classList.add("dir-through");
         cell.appendChild(line);
       }

@@ -619,16 +619,26 @@ kbd {
   color: var(--text-muted);
 }
 
-/* Circuit Grid */
+/* Circuit Grid (Transposed: Qubits as columns, Layers as rows) */
+.circuit-workspace {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 14px;
+}
+
 .circuit-scroll {
-  overflow-x: auto;
-  padding-bottom: 6px;
+  flex: 0 0 auto;
+  max-width: 100%;
+  max-height: 480px;
+  overflow: auto;
+  padding-bottom: 4px;
 }
 
 .circuit-grid {
   display: grid;
   align-items: stretch;
-  min-width: max-content;
+  width: max-content;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: #0d1422;
@@ -640,7 +650,8 @@ kbd {
 }
 
 .grid-corner {
-  padding: 8px 10px;
+  padding: 6px 10px;
+  height: 38px;
   font-size: 11px;
   font-weight: 600;
   color: var(--text-dim);
@@ -651,22 +662,47 @@ kbd {
   justify-content: center;
   background: var(--surface);
   position: sticky;
+  top: 0;
   left: 0;
+  z-index: 4;
+}
+
+.qubit-label {
+  padding: 0 10px;
+  height: 38px;
+  min-width: 62px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-mono);
+  font-weight: 700;
+  font-size: 13px;
+  color: var(--accent);
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  border-right: 1px solid rgba(38, 52, 77, 0.55);
+  position: sticky;
+  top: 0;
   z-index: 3;
 }
 
 .layer-header {
-  padding: 6px 4px;
-  min-width: 62px;
-  border-bottom: 1px solid var(--border);
-  border-right: 1px solid rgba(38, 52, 77, 0.55);
+  padding: 4px 8px;
+  height: 54px;
+  min-width: 86px;
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid rgba(38, 52, 77, 0.45);
   background: var(--surface);
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   gap: 3px;
   cursor: pointer;
   user-select: none;
+  position: sticky;
+  left: 0;
+  z-index: 2;
   transition: background 0.12s ease;
 }
 
@@ -676,16 +712,20 @@ kbd {
 
 .layer-header.selected {
   background: rgba(56, 189, 248, 0.16);
-  box-shadow: inset 0 -2px 0 var(--accent);
+  box-shadow: inset 3px 0 0 var(--accent);
 }
 
 .layer-header.inspected-step {
-  box-shadow: inset 0 2px 0 var(--success);
+  box-shadow: inset -3px 0 0 var(--success);
+}
+
+.layer-header.selected.inspected-step {
+  box-shadow: inset 3px 0 0 var(--accent), inset -3px 0 0 var(--success);
 }
 
 .layer-header-label {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   color: var(--text);
 }
@@ -721,24 +761,6 @@ kbd {
   color: #6ee7b7;
 }
 
-.qubit-label {
-  padding: 0 12px;
-  height: 54px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-family: var(--font-mono);
-  font-weight: 700;
-  font-size: 13px;
-  color: var(--accent);
-  background: var(--surface);
-  border-right: 1px solid var(--border);
-  border-bottom: 1px solid rgba(38, 52, 77, 0.4);
-  position: sticky;
-  left: 0;
-  z-index: 2;
-}
-
 .circuit-cell {
   position: relative;
   height: 54px;
@@ -752,16 +774,16 @@ kbd {
   transition: background 0.1s ease;
 }
 
-/* Horizontal qubit wire */
+/* Vertical qubit wire (top-to-bottom time flow) */
 .circuit-cell::before {
   content: "";
   position: absolute;
-  left: 0;
-  right: 0;
-  top: 50%;
-  height: 2px;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 2px;
   background: #2b3c5c;
-  transform: translateY(-50%);
+  transform: translateX(-50%);
   pointer-events: none;
 }
 
@@ -789,35 +811,36 @@ kbd {
   background: rgba(52, 211, 153, 0.24);
 }
 
-/* Vertical CNOT connector segments */
-.cnot-vline {
+/* Horizontal CNOT / CTRL connector segments across qubits in a layer */
+.cnot-hline {
   position: absolute;
-  left: 50%;
-  width: 2px;
-  transform: translateX(-50%);
+  top: 50%;
+  height: 2px;
+  transform: translateY(-50%);
   background: var(--gate-CNOT);
   pointer-events: none;
   z-index: 1;
 }
 
-.cnot-vline.solved-line {
-  border-left: 2px dashed var(--gate-CNOT);
+.cnot-hline.solved-line {
+  border-top: 2px dashed var(--gate-CNOT);
   background: transparent;
+  height: 0;
 }
 
-.cnot-vline.dir-down {
-  top: 50%;
-  bottom: 0;
+.cnot-hline.dir-right {
+  left: 50%;
+  right: 0;
 }
 
-.cnot-vline.dir-up {
-  top: 0;
-  bottom: 50%;
+.cnot-hline.dir-left {
+  left: 0;
+  right: 50%;
 }
 
-.cnot-vline.dir-through {
-  top: 0;
-  bottom: 0;
+.cnot-hline.dir-through {
+  left: 0;
+  right: 0;
 }
 
 /* Gate Nodes inside cells */
@@ -921,7 +944,9 @@ kbd {
 
 /* Layer Inspector */
 .layer-inspector {
-  margin-top: 10px;
+  flex: 1 1 300px;
+  min-width: 260px;
+  margin-top: 0;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
