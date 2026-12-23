@@ -350,6 +350,7 @@ class QuantumSolverRequestHandler(BaseHTTPRequestHandler):
             )
             return
 
+        bit_order = body.get("bit_order", "msb")
         raw_layers = body.get("layers")
         if raw_layers is not None:
             if not isinstance(raw_layers, list):
@@ -357,7 +358,9 @@ class QuantumSolverRequestHandler(BaseHTTPRequestHandler):
                 return
             try:
                 initial_state = parse_amplitudes(body.get("initial_state"), "initial")
-                layer_steps = simulate_layers(num_qubits, initial_state, raw_layers)
+                layer_steps = simulate_layers(
+                    num_qubits, initial_state, raw_layers, bit_order=bit_order
+                )
             except ValueError as exc:
                 self._send_error_json(str(exc), HTTPStatus.BAD_REQUEST)
                 return
@@ -389,7 +392,7 @@ class QuantumSolverRequestHandler(BaseHTTPRequestHandler):
 
         try:
             initial_state = parse_amplitudes(body.get("initial_state"), "initial")
-            steps = simulate_operations(num_qubits, initial_state, raw_ops)
+            steps = simulate_operations(num_qubits, initial_state, raw_ops, bit_order=bit_order)
         except ValueError as exc:
             self._send_error_json(str(exc), HTTPStatus.BAD_REQUEST)
             return

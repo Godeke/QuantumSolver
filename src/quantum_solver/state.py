@@ -77,8 +77,8 @@ class QuantumState:
         diff = [self.amplitudes[i] - other.amplitudes[i] for i in range(len(self.amplitudes))]
         return math.sqrt(sum(abs(value) ** 2 for value in diff))
 
-    def apply(self, operation: GateOperation) -> "QuantumState":
-        new_state = operation.apply(self.amplitudes, self.num_qubits)
+    def apply(self, operation: GateOperation, *, bit_order: str = "msb") -> "QuantumState":
+        new_state = operation.apply(self.amplitudes, self.num_qubits, bit_order=bit_order)
         return QuantumState(amplitudes=new_state, num_qubits=self.num_qubits)
 
     def as_probability_distribution(self) -> Tuple[float, ...]:

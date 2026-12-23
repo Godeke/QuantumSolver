@@ -369,6 +369,43 @@ kbd {
   gap: 5px;
 }
 
+.settings-anchor {
+  position: relative;
+}
+
+.settings-trigger {
+  height: 31px;
+  padding: 4px 10px;
+  font-size: 12px;
+  color: var(--text);
+}
+
+.settings-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  width: 290px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  padding: 12px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.settings-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.settings-check {
+  font-size: 13px;
+}
+
 .gates-block {
   flex: 1 1 380px;
 }
@@ -871,8 +908,8 @@ kbd {
 }
 
 .cnot-ctrl-dot.is-solved {
-  background: #0b101b;
-  border: 2px solid var(--gate-CNOT);
+  background: radial-gradient(circle, var(--gate-CNOT) 0 42%, #0b101b 46%);
+  border: 2px dashed var(--gate-CNOT);
 }
 
 .cnot-target-circle {

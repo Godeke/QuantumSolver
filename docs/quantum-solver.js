@@ -166,11 +166,32 @@
     });
   }
 
+  function normalizeBitOrder(bitOrder = "msb") {
+    if (typeof bitOrder !== "string") {
+      throw new Error("bit_order must be 'msb' (Big-Endian) or 'lsb' (Little-Endian).");
+    }
+    const cleaned = bitOrder.trim().toLowerCase();
+    if (cleaned === "msb" || cleaned === "big" || cleaned === "big-endian" || cleaned === "big_endian") {
+      return "msb";
+    }
+    if (cleaned === "lsb" || cleaned === "little" || cleaned === "little-endian" || cleaned === "little_endian") {
+      return "lsb";
+    }
+    throw new Error(
+      `Unsupported bit_order '${bitOrder}'. Expected 'msb' (Big-Endian) or 'lsb' (Little-Endian).`
+    );
+  }
+
+  function qubitBitPosition(qubit, numQubits, bitOrder = "msb") {
+    return bitOrder === "msb" ? numQubits - 1 - qubit : qubit;
+  }
+
   /**
    * Apply a gate matrix to a flat interleaved Float64Array [re0, im0, re1, im1, ...].
    * Matches Python's gates.apply_gate_matrix bit-ordering convention identically.
    */
-  function applyGateFlat(vec, gate, targets, numQubits) {
+  function applyGateFlat(vec, gate, targets, numQubits, bitOrder = "msb") {
+    const order = normalizeBitOrder(bitOrder);
     const dimension = 1 << numQubits;
     if (vec.length !== dimension * 2) {
       throw new Error(
@@ -183,7 +204,7 @@
 
     // Fast path for single-qubit gates
     if (targets.length === 1) {
-      const bit = 1 << targets[0];
+      const bit = 1 << qubitBitPosition(targets[0], numQubits, order);
       const m00r = mat[0], m00i = mat[1];
       const m01r = mat[2], m01i = mat[3];
       const m10r = mat[4], m10i = mat[5];
@@ -207,8 +228,8 @@
 
     // Fast path for CNOT (control listed first: targets = [control, target])
     if (gate.name === "CNOT" && targets.length === 2) {
-      const ctrlBit = 1 << targets[0];
-      const tgtBit = 1 << targets[1];
+      const ctrlBit = 1 << qubitBitPosition(targets[0], numQubits, order);
+      const tgtBit = 1 << qubitBitPosition(targets[1], numQubits, order);
       for (let idx = 0; idx < dimension; idx++) {
         const dst = idx & ctrlBit ? idx ^ tgtBit : idx;
         result[dst * 2] = vec[idx * 2];
@@ -218,21 +239,22 @@
     }
 
     // General n-qubit gate fallback (identical to Python apply_gate_matrix)
+    const bitPositions = targets.map((q) => qubitBitPosition(q, numQubits, order));
     let targetMask = 0;
-    for (let i = 0; i < targets.length; i++) {
-      targetMask |= 1 << targets[i];
+    for (let i = 0; i < bitPositions.length; i++) {
+      targetMask |= 1 << bitPositions[i];
     }
-    const blockSize = 1 << targets.length;
-    const reversedTargets = targets.slice().reverse();
+    const blockSize = 1 << bitPositions.length;
+    const reversedBits = bitPositions.slice().reverse();
     const indices = new Int32Array(blockSize);
 
     for (let base = 0; base < dimension; base++) {
       if (base & targetMask) continue;
       for (let pattern = 0; pattern < blockSize; pattern++) {
         let idx = base;
-        for (let offset = 0; offset < reversedTargets.length; offset++) {
+        for (let offset = 0; offset < reversedBits.length; offset++) {
           if ((pattern >> offset) & 1) {
-            idx |= 1 << reversedTargets[offset];
+            idx |= 1 << reversedBits[offset];
           }
         }
         indices[pattern] = idx;
@@ -258,14 +280,15 @@
     return result;
   }
 
-  function applyLayerFlat(vec, layerOps, numQubits) {
+  function applyLayerFlat(vec, layerOps, numQubits, bitOrder = "msb") {
+    const order = normalizeBitOrder(bitOrder);
     let ctrlMask = 0;
     const targetOps = [];
     for (let i = 0; i < layerOps.length; i++) {
       const op = layerOps[i];
       if (op.gate.name === "CTRL") {
         for (let j = 0; j < op.targets.length; j++) {
-          ctrlMask |= 1 << op.targets[j];
+          ctrlMask |= 1 << qubitBitPosition(op.targets[j], numQubits, order);
         }
       } else {
         targetOps.push(op);
@@ -277,7 +300,7 @@
     let transformed = vec;
     for (let i = 0; i < targetOps.length; i++) {
       const op = targetOps[i];
-      transformed = applyGateFlat(transformed, op.gate, op.targets, numQubits);
+      transformed = applyGateFlat(transformed, op.gate, op.targets, numQubits, order);
     }
 
     if (ctrlMask === 0) return transformed;
@@ -612,6 +635,8 @@
       throw new Error("Configuration field 'parallel_layers' must be a boolean.");
     }
 
+    const bitOrder = normalizeBitOrder(raw.bit_order === undefined ? "msb" : raw.bit_order);
+
     return {
       numQubits,
       layers,
@@ -623,6 +648,7 @@
       globalAllowedGates,
       tolerance,
       parallelLayers,
+      bitOrder,
     };
   }
 
@@ -645,6 +671,7 @@
       layerGateAllowlists = null,
       defaultLayerGateAllowlist = null,
       parallelLayers = true,
+      bitOrder = "msb",
     }) {
       if (!Number.isInteger(numQubits) || numQubits <= 0) {
         throw new Error("Solver must operate on at least one qubit.");
@@ -654,6 +681,7 @@
       this.quantisationDecimals = quantisationDecimals;
       this._quantisationScale = Math.pow(10, quantisationDecimals);
       this.parallelLayers = Boolean(parallelLayers);
+      this.bitOrder = normalizeBitOrder(bitOrder);
 
       const gateSymbols = allowedGates !== null ? allowedGates : Object.keys(SUPPORTED_GATES);
       this.gates = gateSymbols.map((symbol) => {
@@ -968,7 +996,7 @@
     }
 
     _applyLayerFlat(vec, layerOps) {
-      return applyLayerFlat(vec, layerOps, this.numQubits);
+      return applyLayerFlat(vec, layerOps, this.numQubits, this.bitOrder);
     }
 
     _selectIdentityForLayer(depth) {
@@ -1359,6 +1387,7 @@
       layerGateAllowlists: puzzle.layerGateConstraints,
       defaultLayerGateAllowlist: puzzle.globalAllowedGates,
       parallelLayers: puzzle.parallelLayers,
+      bitOrder: puzzle.bitOrder,
     });
 
     const t0 = nowMs();
@@ -1390,7 +1419,8 @@
     };
   }
 
-  function simulateConfig({ num_qubits, initial_state, operations = [], layers = null }) {
+  function simulateConfig({ num_qubits, initial_state, operations = [], layers = null, bit_order = "msb" }) {
+    const order = normalizeBitOrder(bit_order);
     const numQubits = Number(num_qubits);
     if (!Number.isInteger(numQubits) || numQubits <= 0) {
       throw new Error("Simulation requires a positive integer 'num_qubits'.");
@@ -1416,7 +1446,7 @@
         const parsedOps = rawLayer.map((rawOp) =>
           parseOperation(rawOp, numQubits, `Layer ${i + 1}`)
         );
-        current = applyLayerFlat(current, parsedOps, numQubits);
+        current = applyLayerFlat(current, parsedOps, numQubits, order);
         steps.push({
           layer: i + 1,
           operations: serializeOps(parsedOps),
@@ -1438,7 +1468,7 @@
     let current = init.vec;
     for (let i = 0; i < operations.length; i++) {
       const op = parseOperation(operations[i], numQubits, `Operation ${i + 1}`);
-      current = applyGateFlat(current, op.gate, op.targets, numQubits);
+      current = applyGateFlat(current, op.gate, op.targets, numQubits, order);
       steps.push({
         layer: i + 1,
         operation: {

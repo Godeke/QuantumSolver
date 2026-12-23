@@ -221,6 +221,32 @@ class JsSolverParityTest(unittest.TestCase):
         self.assertEqual(added_gates, 3)
         self.assertAlmostEqual(js_payload["distance"], 0.0, places=7)
 
+    def test_bit_order_msb_and_lsb_parity(self) -> None:
+        amp = 1.0 / math.sqrt(2.0)
+        for bit_order in ("msb", "lsb"):
+            with self.subTest(bit_order=bit_order):
+                cfg = {
+                    "num_qubits": 2,
+                    "layers": 3,
+                    "initial_state": [[1, 0], [0, 0], [0, 0], [0, 0]],
+                    "target_state": [[0, 0], [amp, 0], [-amp, 0], [0, 0]],
+                    "allowed_gates": ["H", "X", "CTRL"],
+                    "bit_order": bit_order,
+                    "tolerance": 1e-6,
+                }
+                py_res = solve_config(parse_config(cfg), timeout_seconds=5.0)
+                py_payload = result_to_payload(py_res)
+                js_out = self._solve_js(cfg, timeout_seconds=5.0)
+                js_payload = js_out["result"]
+
+                self.assertTrue(py_payload["success"])
+                self.assertTrue(js_payload["success"])
+                self.assertEqual(py_payload["layers"], js_payload["layers"])
+                self._assert_amplitudes_close(
+                    py_payload["final_state"]["amplitudes"],
+                    js_payload["final_state"]["amplitudes"],
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

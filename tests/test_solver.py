@@ -243,11 +243,36 @@ class GateSequenceSolverTest(unittest.TestCase):
         out0 = apply_layer_operations(s0.amplitudes, ops, 3)
         self.assertEqual(out0, s0.amplitudes)
 
-        # Control q0 = 1 -> state |001> gets X q1 and Y q2 -> +i|111>
-        s1 = QuantumState.from_amplitudes([0.0, 1.0] + [0.0] * 6)
-        out1 = apply_layer_operations(s1.amplitudes, ops, 3)
-        self.assertAlmostEqual(out1[7].imag, 1.0, places=7)
-        self.assertAlmostEqual(out1[7].real, 0.0, places=7)
+        # Big-Endian (default msb): q0 is leftmost bit -> |100> (index 4) has q0=1
+        s1_msb = QuantumState.from_amplitudes([0.0] * 4 + [1.0] + [0.0] * 3)
+        out1_msb = apply_layer_operations(s1_msb.amplitudes, ops, 3, bit_order="msb")
+        self.assertAlmostEqual(out1_msb[7].imag, 1.0, places=7)
+        self.assertAlmostEqual(out1_msb[7].real, 0.0, places=7)
+
+        # Little-Endian (lsb): q0 is rightmost bit -> |001> (index 1) has q0=1
+        s1_lsb = QuantumState.from_amplitudes([0.0, 1.0] + [0.0] * 6)
+        out1_lsb = apply_layer_operations(s1_lsb.amplitudes, ops, 3, bit_order="lsb")
+        self.assertAlmostEqual(out1_lsb[7].imag, 1.0, places=7)
+        self.assertAlmostEqual(out1_lsb[7].real, 0.0, places=7)
+
+    def test_big_endian_vs_little_endian_psi_minus_step_evolution(self) -> None:
+        amp = 1.0 / math.sqrt(2.0)
+        start = QuantumState.from_amplitudes([1.0, 0.0, 0.0, 0.0])
+        target = QuantumState.from_amplitudes([0.0, amp, -amp, 0.0])
+
+        # Big-Endian (default): X on q1 moves |00> -> |01>
+        x_q1 = GateOperation(SUPPORTED_GATES["X"], (1,))
+        self.assertEqual(start.apply(x_q1, bit_order="msb").amplitudes[1], 1.0 + 0j)
+        self.assertEqual(start.apply(x_q1, bit_order="lsb").amplitudes[2], 1.0 + 0j)
+
+        solver_msb = GateSequenceSolver(
+            num_qubits=2, allowed_gates=["H", "X", "CTRL"], bit_order="msb"
+        )
+        res_msb = solver_msb.solve(start, target, max_layers=3)
+        self.assertTrue(res_msb.success)
+        self.assertAlmostEqual(res_msb.distance, 0.0, places=7)
+        self.assertAlmostEqual(res_msb.final_state.amplitudes[1].real, amp, places=7)
+        self.assertAlmostEqual(res_msb.final_state.amplitudes[2].real, -amp, places=7)
 
     def test_five_layer_fixed_y_puzzle_finds_optimal_three_gate_solution(self) -> None:
         start = QuantumState.from_amplitudes([1.0] + [0.0] * 7)

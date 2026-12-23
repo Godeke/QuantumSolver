@@ -6,7 +6,7 @@ from dataclasses import dataclass
 import threading
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from .gates import GateOperation, SUPPORTED_GATES, apply_layer_operations
+from .gates import GateOperation, SUPPORTED_GATES, apply_layer_operations, normalize_bit_order
 from .solver import GateSequenceSolver, LayerOperations, SolverResult
 from .state import QuantumState
 
@@ -26,6 +26,7 @@ class PuzzleConfig:
     tolerance: float = 1e-6
     output_path: Optional[str] = None
     parallel_layers: bool = True
+    bit_order: str = "msb"
 
 
 def parse_amplitudes(raw: Any, label: str) -> QuantumState:
@@ -249,6 +250,8 @@ def parse_config(
     if not isinstance(parallel_raw, bool):
         raise ValueError("Configuration field 'parallel_layers' must be a boolean.")
 
+    bit_order = normalize_bit_order(raw.get("bit_order", "msb"))
+
     output_path_raw = raw.get("output_path")
     output_path = str(output_path_raw) if output_path_raw is not None else None
 
@@ -264,6 +267,7 @@ def parse_config(
         tolerance=tolerance,
         output_path=output_path,
         parallel_layers=parallel_raw,
+        bit_order=bit_order,
     )
 
 
@@ -276,6 +280,7 @@ def build_solver(config: PuzzleConfig) -> GateSequenceSolver:
         layer_gate_allowlists=config.layer_gate_constraints,
         default_layer_gate_allowlist=config.global_allowed_gates,
         parallel_layers=config.parallel_layers,
+        bit_order=config.bit_order,
     )
 
 
@@ -299,7 +304,10 @@ def simulate_operations(
     num_qubits: int,
     initial_state: QuantumState,
     raw_operations: Sequence[Mapping[str, Any]],
+    *,
+    bit_order: str = "msb",
 ) -> List[Tuple[GateOperation, QuantumState]]:
+    order = normalize_bit_order(bit_order)
     if initial_state.num_qubits != num_qubits:
         raise ValueError(
             f"State vector represents {initial_state.num_qubits} qubits, expected {num_qubits}."
@@ -308,7 +316,7 @@ def simulate_operations(
     current = initial_state.copy()
     for index, raw_op in enumerate(raw_operations, start=1):
         op = parse_operation(raw_op, num_qubits=num_qubits, context=f"Operation {index}")
-        current = current.apply(op)
+        current = current.apply(op, bit_order=order)
         steps.append((op, current))
     return steps
 
@@ -317,7 +325,10 @@ def simulate_layers(
     num_qubits: int,
     initial_state: QuantumState,
     raw_layers: Sequence[Sequence[Mapping[str, Any]]],
+    *,
+    bit_order: str = "msb",
 ) -> List[Tuple[LayerOperations, QuantumState]]:
+    order = normalize_bit_order(bit_order)
     if initial_state.num_qubits != num_qubits:
         raise ValueError(
             f"State vector represents {initial_state.num_qubits} qubits, expected {num_qubits}."
@@ -337,6 +348,6 @@ def simulate_layers(
                 used_qubits.add(target)
             parsed_ops.append(op)
         layer_ops = tuple(parsed_ops)
-        current_vec = apply_layer_operations(current_vec, layer_ops, num_qubits)
+        current_vec = apply_layer_operations(current_vec, layer_ops, num_qubits, bit_order=order)
         steps.append((layer_ops, QuantumState(amplitudes=current_vec, num_qubits=num_qubits)))
     return steps

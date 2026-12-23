@@ -83,12 +83,30 @@
           <input type="text" id="toleranceInput" value="1e-6" class="text-input compact-input" aria-label="Distance tolerance">
         </div>
 
-        <div class="param-block">
-          <span class="field-label">Layer Mode</span>
-          <label class="toggle-check" title="Allow placing gates on multiple different qubits in the same layer">
-            <input type="checkbox" id="parallelLayersCheck" checked>
-            <span>Parallel</span>
-          </label>
+        <div class="param-block settings-anchor">
+          <span class="field-label">Settings</span>
+          <button type="button" id="settingsBtn" class="btn btn-ghost settings-trigger" aria-expanded="false" aria-controls="settingsPopover" title="Configure bit order, layer mode, and qubit indexing">
+            <span>⚙</span>
+            <span id="settingsSummary">Big-Endian · Parallel · 1-based</span>
+          </button>
+          <div id="settingsPopover" class="settings-popover" hidden role="dialog" aria-label="Circuit settings">
+            <div class="settings-row">
+              <label class="field-label" for="bitOrderSelect">Bit Order</label>
+              <select id="bitOrderSelect" class="select-input full-width">
+                <option value="msb" selected>Big-Endian (|q1 q2…⟩ · Textbook)</option>
+                <option value="lsb">Little-Endian (|…q2 q1⟩ · Qiskit)</option>
+              </select>
+            </div>
+            <label class="toggle-check settings-check" title="Allow placing gates on multiple different qubits in the same layer">
+              <input type="checkbox" id="parallelLayersCheck" checked>
+              <span>Parallel gates per layer</span>
+            </label>
+            <label class="toggle-check settings-check" title="Show qubits as q0, q1, … instead of q1, q2, …">
+              <input type="checkbox" id="zeroBasedCheck">
+              <span>Zero-based qubits (q0, q1, …)</span>
+            </label>
+            <p class="muted small-note">JSON configs always store 0-based indices for CLI compatibility.</p>
+          </div>
         </div>
 
         <div class="param-block gates-block">
@@ -173,7 +191,7 @@
         <div class="card state-card" id="initialStateCard" data-state-kind="initial">
           <div class="state-card-header">
             <div class="state-title-group">
-              <h2>Initial State <span class="ket-tag">|ψ₀⟩</span></h2>
+              <h2>Initial State <span class="ket-tag" id="initialKetTag">|ψ₀⟩</span></h2>
               <span class="norm-badge" id="initialNormBadge">‖ψ‖ = 1.000</span>
             </div>
             <div class="mode-tabs" role="tablist">
@@ -199,7 +217,7 @@
         <div class="card state-card" id="targetStateCard" data-state-kind="target">
           <div class="state-card-header">
             <div class="state-title-group">
-              <h2>Target State <span class="ket-tag">|ψₜ⟩</span></h2>
+              <h2>Target State <span class="ket-tag" id="targetKetTag">|ψₜ⟩</span></h2>
               <span class="norm-badge" id="targetNormBadge">‖ψ‖ = 1.000</span>
             </div>
             <div class="mode-tabs" role="tablist">

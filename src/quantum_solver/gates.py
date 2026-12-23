@@ -11,6 +11,24 @@ from typing import Iterable, Sequence, Tuple
 Matrix = Tuple[Tuple[complex, ...], ...]
 
 
+def normalize_bit_order(bit_order: str = "msb") -> str:
+    if not isinstance(bit_order, str):
+        raise ValueError("bit_order must be 'msb' (Big-Endian) or 'lsb' (Little-Endian).")
+    cleaned = bit_order.strip().lower()
+    if cleaned in ("msb", "big", "big-endian", "big_endian"):
+        return "msb"
+    if cleaned in ("lsb", "little", "little-endian", "little_endian"):
+        return "lsb"
+    raise ValueError(
+        f"Unsupported bit_order '{bit_order}'. Expected 'msb' (Big-Endian) or 'lsb' (Little-Endian)."
+    )
+
+
+def qubit_bit_position(qubit: int, num_qubits: int, bit_order: str = "msb") -> int:
+    order = normalize_bit_order(bit_order)
+    return (num_qubits - 1 - qubit) if order == "msb" else qubit
+
+
 def _is_unitary(matrix: Matrix, *, tolerance: float = 1e-9) -> bool:
     size = len(matrix)
     for row in matrix:
@@ -70,7 +88,13 @@ class GateOperation:
         if len(set(self.targets)) != len(self.targets):
             raise ValueError("Target qubits must be unique for a gate operation.")
 
-    def apply(self, state: Tuple[complex, ...], num_qubits: int) -> Tuple[complex, ...]:
+    def apply(
+        self,
+        state: Tuple[complex, ...],
+        num_qubits: int,
+        *,
+        bit_order: str = "msb",
+    ) -> Tuple[complex, ...]:
         """Apply the gate operation to a flat state vector."""
 
         if len(state) != 2**num_qubits:
@@ -78,7 +102,9 @@ class GateOperation:
                 f"State length {len(state)} does not match expected dimension 2**{num_qubits}."
             )
 
-        return apply_gate_matrix(state, self.gate.matrix, self.targets, num_qubits)
+        return apply_gate_matrix(
+            state, self.gate.matrix, self.targets, num_qubits, bit_order=bit_order
+        )
 
     def describe(self) -> str:
         if self.gate.num_qubits == 1:
@@ -93,22 +119,31 @@ class GateOperation:
 
 
 def apply_gate_matrix(
-    state: Tuple[complex, ...], gate_matrix: Matrix, targets: Sequence[int], num_qubits: int
+    state: Tuple[complex, ...],
+    gate_matrix: Matrix,
+    targets: Sequence[int],
+    num_qubits: int,
+    *,
+    bit_order: str = "msb",
 ) -> Tuple[complex, ...]:
     """Apply a gate matrix to the provided state vector."""
 
+    order = normalize_bit_order(bit_order)
     targets = tuple(targets)
     if any(q < 0 or q >= num_qubits for q in targets):
         raise ValueError(f"Targets {targets} are invalid for {num_qubits} qubits.")
 
+    bit_positions = tuple(
+        (num_qubits - 1 - qubit) if order == "msb" else qubit for qubit in targets
+    )
     dimension = 1 << num_qubits
     result = [0j] * dimension
     target_mask = 0
-    for qubit in targets:
-        target_mask |= 1 << qubit
+    for bit_pos in bit_positions:
+        target_mask |= 1 << bit_pos
 
-    block_size = 1 << len(targets)
-    reversed_targets = tuple(reversed(targets))
+    block_size = 1 << len(bit_positions)
+    reversed_bits = tuple(reversed(bit_positions))
 
     for base_index in range(dimension):
         if base_index & target_mask:
@@ -116,9 +151,9 @@ def apply_gate_matrix(
         indices = []
         for pattern in range(block_size):
             idx = base_index
-            for offset, qubit in enumerate(reversed_targets):
+            for offset, bit_pos in enumerate(reversed_bits):
                 if (pattern >> offset) & 1:
-                    idx |= 1 << qubit
+                    idx |= 1 << bit_pos
             indices.append(idx)
 
         vector = [state[idx] for idx in indices]
@@ -250,6 +285,8 @@ def apply_layer_operations(
     state: Tuple[complex, ...],
     operations: Sequence[GateOperation],
     num_qubits: int,
+    *,
+    bit_order: str = "msb",
 ) -> Tuple[complex, ...]:
     """Apply a layer of disjoint operations, honoring any CTRL qubits in the layer.
 
@@ -257,12 +294,14 @@ def apply_layer_operations(
     gate in that layer acts only on basis states where all control qubits are |1>.
     """
 
+    order = normalize_bit_order(bit_order)
     ctrl_mask = 0
     target_ops = []
     for op in operations:
         if op.gate.name == "CTRL":
             for qubit in op.targets:
-                ctrl_mask |= 1 << qubit
+                bit_pos = (num_qubits - 1 - qubit) if order == "msb" else qubit
+                ctrl_mask |= 1 << bit_pos
         else:
             target_ops.append(op)
 
@@ -272,12 +311,12 @@ def apply_layer_operations(
     if ctrl_mask == 0:
         current = state
         for op in target_ops:
-            current = op.apply(current, num_qubits)
+            current = op.apply(current, num_qubits, bit_order=order)
         return current
 
     transformed = state
     for op in target_ops:
-        transformed = op.apply(transformed, num_qubits)
+        transformed = op.apply(transformed, num_qubits, bit_order=order)
 
     return tuple(
         transformed[idx] if (idx & ctrl_mask) == ctrl_mask else state[idx]

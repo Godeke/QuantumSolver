@@ -36,6 +36,8 @@
     layers: 6,
     tolerance: 1e-6,
     parallelLayers: true,
+    bitOrder: "msb", // "msb" (Big-Endian, default) | "lsb" (Little-Endian)
+    zeroBasedQubits: false, // false -> q1, q2, ... (default); true -> q0, q1, ...
     globalGates: new Set(["H", "X", "Y", "Z", "S", "I"]),
     fixedGates: new Map(), // 1-based step -> Array<{ gate, targets }>
     layerConstraints: new Map(), // 1-based step -> Set<string>
@@ -236,6 +238,23 @@
     return `${r.toFixed(decimals)} ${sign} ${Math.abs(i).toFixed(decimals)}i`;
   }
 
+  function qLabel(q) {
+    return `q${q + (state.zeroBasedQubits ? 0 : 1)}`;
+  }
+
+  function basisOrderText() {
+    const indices = Array.from({ length: state.numQubits }, (_, i) =>
+      state.bitOrder === "msb" ? i : state.numQubits - 1 - i
+    );
+    return `|${indices.map(qLabel).join(" ")}⟩`;
+  }
+
+  function formatTimelineForDisplay(timeline) {
+    if (!timeline) return "";
+    if (state.zeroBasedQubits) return timeline;
+    return timeline.replace(/\bq(\d+)\b/g, (_, num) => `q${Number(num) + 1}`);
+  }
+
   function basisLabel(index, numQubits) {
     return `|${index.toString(2).padStart(numQubits, "0")}⟩`;
   }
@@ -404,6 +423,9 @@
     if (!state.parallelLayers) {
       config.parallel_layers = false;
     }
+    if (state.bitOrder !== "msb") {
+      config.bit_order = state.bitOrder;
+    }
     return config;
   }
 
@@ -487,6 +509,12 @@
     state.layers = layers;
     state.tolerance = Number.isFinite(Number(raw.tolerance)) ? Number(raw.tolerance) : 1e-6;
     state.parallelLayers = raw.parallel_layers === undefined ? true : Boolean(raw.parallel_layers);
+    if (typeof raw.bit_order === "string") {
+      const cleaned = raw.bit_order.trim().toLowerCase();
+      state.bitOrder = cleaned === "lsb" || cleaned === "little" || cleaned === "little-endian" ? "lsb" : "msb";
+    } else {
+      state.bitOrder = "msb";
+    }
     state.initialState = initialState;
     state.targetState = targetState;
     state.globalGates = globalGates;
@@ -714,11 +742,33 @@
   }
 
   // --- Rendering ---
+  function renderSettingsUi() {
+    $("bitOrderSelect").value = state.bitOrder;
+    $("parallelLayersCheck").checked = state.parallelLayers;
+    $("zeroBasedCheck").checked = state.zeroBasedQubits;
+
+    const first = qLabel(0);
+    const second = qLabel(1);
+    const msbOpt = $("bitOrderSelect").querySelector('option[value="msb"]');
+    const lsbOpt = $("bitOrderSelect").querySelector('option[value="lsb"]');
+    if (msbOpt) msbOpt.textContent = `Big-Endian (|${first} ${second}…⟩ · Textbook)`;
+    if (lsbOpt) lsbOpt.textContent = `Little-Endian (|…${second} ${first}⟩ · Qiskit)`;
+
+    const orderLabel = state.bitOrder === "msb" ? "Big-Endian" : "Little-Endian";
+    const layerLabel = state.parallelLayers ? "Parallel" : "Serial";
+    const indexLabel = state.zeroBasedQubits ? "0-based" : "1-based";
+    $("settingsSummary").textContent = `${orderLabel} · ${layerLabel} · ${indexLabel}`;
+
+    const basisHint = basisOrderText();
+    $("initialKetTag").textContent = `|ψ₀⟩ · ${basisHint}`;
+    $("targetKetTag").textContent = `|ψₜ⟩ · ${basisHint}`;
+  }
+
   function renderAll() {
     $("numQubitsInput").value = state.numQubits;
     $("layersInput").value = state.layers;
     $("toleranceInput").value = String(state.tolerance);
-    $("parallelLayersCheck").checked = state.parallelLayers;
+    renderSettingsUi();
 
     renderExamplesDropdown();
     renderGlobalGatesBar();
@@ -825,7 +875,7 @@
 
     const hint = $("paletteHint");
     if (state.pendingCnot) {
-      hint.textContent = `CNOT control set at q${state.pendingCnot.control} on L${state.pendingCnot.step} — click target qubit in L${state.pendingCnot.step} (Esc to cancel)`;
+      hint.textContent = `CNOT control set at ${qLabel(state.pendingCnot.control)} on L${state.pendingCnot.step} — click target qubit in L${state.pendingCnot.step} (Esc to cancel)`;
     } else if (state.activeTool === "CNOT") {
       hint.textContent = "CNOT tool: click control qubit, then click target qubit in the same column";
     } else if (state.activeTool === "ERASE") {
@@ -855,15 +905,15 @@
   }
 
   function describeOp(op) {
-    if (op.gate === "CNOT") return `CNOT q${op.targets[0]}→q${op.targets[1]}`;
-    if (op.gate === "CTRL") return `● CTRL q${op.targets[0]}`;
-    return `${op.gate} q${op.targets[0]}`;
+    if (op.gate === "CNOT") return `CNOT ${qLabel(op.targets[0])}→${qLabel(op.targets[1])}`;
+    if (op.gate === "CTRL") return `● CTRL ${qLabel(op.targets[0])}`;
+    return `${op.gate} ${qLabel(op.targets[0])}`;
   }
 
   function describeOpCompact(op) {
-    if (op.gate === "CNOT") return `CX(${op.targets[0]}→${op.targets[1]})`;
-    if (op.gate === "CTRL") return `●(q${op.targets[0]})`;
-    return `${op.gate}(q${op.targets[0]})`;
+    if (op.gate === "CNOT") return `CX(${qLabel(op.targets[0])}→${qLabel(op.targets[1])})`;
+    if (op.gate === "CTRL") return `●(${qLabel(op.targets[0])})`;
+    return `${op.gate}(${qLabel(op.targets[0])})`;
   }
 
   function renderCircuitGrid() {
@@ -932,10 +982,10 @@
 
     // Qubit rows
     for (let q = 0; q < state.numQubits; q++) {
-      const qLabel = document.createElement("div");
-      qLabel.className = "qubit-label";
-      qLabel.textContent = `q${q}`;
-      grid.appendChild(qLabel);
+      const qLabelEl = document.createElement("div");
+      qLabelEl.className = "qubit-label";
+      qLabelEl.textContent = qLabel(q);
+      grid.appendChild(qLabelEl);
 
       for (let step = 1; step <= state.layers; step++) {
         const cell = document.createElement("div");
@@ -1006,7 +1056,7 @@
     if (op.gate === "CTRL" && op.targets.includes(qubit)) {
       const dot = document.createElement("div");
       dot.className = `cnot-ctrl-dot${isFixed ? "" : " is-solved"}${!isFixed && isStale ? " is-stale" : ""}`;
-      dot.title = `${isFixed ? "Fixed" : "Solved"}: Control (●) on q${qubit} — turns all other gates in this layer OFF unless q${qubit} is |1⟩`;
+      dot.title = `${isFixed ? "Fixed" : "Solved"}: Control (●) on ${qLabel(qubit)} — turns all other gates in this layer OFF unless ${qLabel(qubit)} is |1⟩`;
       cell.appendChild(dot);
       return;
     }
@@ -1026,13 +1076,13 @@
       if (qubit === ctrl) {
         const dot = document.createElement("div");
         dot.className = `cnot-ctrl-dot${isFixed ? "" : " is-solved"}`;
-        dot.title = `${isFixed ? "Fixed" : "Solved"}: CNOT q${ctrl}→q${tgt}`;
+        dot.title = `${isFixed ? "Fixed" : "Solved"}: CNOT ${qLabel(ctrl)}→${qLabel(tgt)}`;
         cell.appendChild(dot);
       } else if (qubit === tgt) {
         const circle = document.createElement("div");
         circle.className = `cnot-target-circle${isFixed ? "" : " is-solved"}`;
         circle.textContent = "+";
-        circle.title = `${isFixed ? "Fixed" : "Solved"}: CNOT q${ctrl}→q${tgt}`;
+        circle.title = `${isFixed ? "Fixed" : "Solved"}: CNOT ${qLabel(ctrl)}→${qLabel(tgt)}`;
         cell.appendChild(circle);
       }
       return;
@@ -1043,7 +1093,7 @@
       node.className = `gate-node ${isFixed ? "is-fixed" : "is-solved"}${!isFixed && isStale ? " is-stale" : ""}`;
       node.style.setProperty("--gate-color", GATE_COLORS[op.gate] || "var(--accent)");
       node.textContent = op.gate;
-      node.title = `${isFixed ? "Fixed gate" : "Solved gate"}: ${op.gate} q${qubit}`;
+      node.title = `${isFixed ? "Fixed gate" : "Solved gate"}: ${op.gate} ${qLabel(qubit)}`;
 
       if (isFixed) {
         const dot = document.createElement("span");
@@ -1456,7 +1506,7 @@
       for (let q = 0; q < state.numQubits; q++) {
         const opt = document.createElement("option");
         opt.value = String(q);
-        opt.textContent = `q${q}`;
+        opt.textContent = qLabel(q);
         if (q === targets.single) opt.selected = true;
         qSel.appendChild(opt);
       }
@@ -1476,13 +1526,13 @@
       for (let q = 0; q < state.numQubits; q++) {
         const o1 = document.createElement("option");
         o1.value = String(q);
-        o1.textContent = `q${q}`;
+        o1.textContent = qLabel(q);
         if (q === targets.ctrl) o1.selected = true;
         ctrlSel.appendChild(o1);
 
         const o2 = document.createElement("option");
         o2.value = String(q);
-        o2.textContent = `q${q}`;
+        o2.textContent = qLabel(q);
         if (q === targets.tgt) o2.selected = true;
         tgtSel.appendChild(o2);
       }
@@ -1562,10 +1612,7 @@
       for (const op of state.builderOps[kind]) {
         const chip = document.createElement("span");
         chip.className = "builder-chip";
-        chip.textContent =
-          op.gate === "CNOT"
-            ? `CNOT q${op.targets[0]}→q${op.targets[1]}`
-            : `${op.gate} q${op.targets[0]}`;
+        chip.textContent = describeOp(op);
         hist.appendChild(chip);
       }
     }
@@ -1599,6 +1646,7 @@
         num_qubits: state.numQubits,
         initial_state: getStateArray(kind),
         operations: [op],
+        bit_order: state.bitOrder,
       });
       state.builderOps[kind].push(op);
       setStateArray(kind, resp.final_state.amplitudes);
@@ -1619,6 +1667,7 @@
         num_qubits: state.numQubits,
         initial_state: base,
         operations: state.builderOps[kind],
+        bit_order: state.bitOrder,
       });
       setStateArray(kind, resp.final_state.amplitudes);
     } catch (err) {
@@ -1701,7 +1750,7 @@
     $("metricDistance").textContent = Number(result.distance).toExponential(4);
     $("metricTime").textContent = `${elapsed_ms} ms`;
 
-    $("timelineOutput").textContent = timeline || "";
+    $("timelineOutput").textContent = formatTimelineForDisplay(timeline || "");
     $("resultJsonPreview").textContent = JSON.stringify(result, null, 2);
 
     renderStepInspectorView();
@@ -1925,6 +1974,38 @@
       }
     });
 
+    // Settings popover
+    const closeSettingsPopover = () => {
+      $("settingsPopover").hidden = true;
+      $("settingsBtn").setAttribute("aria-expanded", "false");
+    };
+
+    $("settingsBtn").addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const willOpen = $("settingsPopover").hidden;
+      $("settingsPopover").hidden = !willOpen;
+      $("settingsBtn").setAttribute("aria-expanded", String(willOpen));
+    });
+
+    $("settingsPopover").addEventListener("click", (ev) => {
+      ev.stopPropagation();
+    });
+
+    document.addEventListener("click", () => {
+      if (!$("settingsPopover").hidden) closeSettingsPopover();
+    });
+
+    $("bitOrderSelect").addEventListener("change", (ev) => {
+      state.bitOrder = ev.target.value === "lsb" ? "lsb" : "msb";
+      markModified();
+      renderAll();
+    });
+
+    $("zeroBasedCheck").addEventListener("change", (ev) => {
+      state.zeroBasedQubits = ev.target.checked;
+      renderAll();
+    });
+
     $("parallelLayersCheck").addEventListener("change", (ev) => {
       state.parallelLayers = ev.target.checked;
       if (!state.parallelLayers) {
@@ -2046,6 +2127,7 @@
           num_qubits: state.numQubits,
           initial_state: state.initialState,
           layers,
+          bit_order: state.bitOrder,
         });
         state.builderOps.target = [];
         setStateArray("target", resp.final_state.amplitudes);
@@ -2115,7 +2197,9 @@
       downloadJson(buildConfig(), state.currentExampleName || "quantum_circuit.json")
     );
     $("copyTimelineBtn").addEventListener("click", () => {
-      if (state.solution?.timeline) copyText(state.solution.timeline, "ASCII timeline");
+      if (state.solution?.timeline) {
+        copyText(formatTimelineForDisplay(state.solution.timeline), "ASCII timeline");
+      }
     });
     $("copyResultInlineBtn").addEventListener("click", () => {
       if (state.solution?.result) {
@@ -2209,6 +2293,11 @@
         return;
       }
       if (ev.key === "Escape") {
+        if (!$("settingsPopover").hidden) {
+          $("settingsPopover").hidden = true;
+          $("settingsBtn").setAttribute("aria-expanded", "false");
+          return;
+        }
         if (!$("importModal").hidden) {
           $("importModal").hidden = true;
           return;

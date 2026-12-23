@@ -7,7 +7,7 @@ import threading
 import time
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
-from .gates import SUPPORTED_GATES, Gate, GateOperation, apply_layer_operations
+from .gates import SUPPORTED_GATES, Gate, GateOperation, apply_layer_operations, normalize_bit_order
 from .state import QuantumState
 
 
@@ -54,6 +54,7 @@ class GateSequenceSolver:
         layer_gate_allowlists: Optional[Dict[int, Sequence[str]]] = None,
         default_layer_gate_allowlist: Optional[Sequence[str]] = None,
         parallel_layers: bool = True,
+        bit_order: str = "msb",
     ) -> None:
         if num_qubits <= 0:
             raise ValueError("Solver must operate on at least one qubit.")
@@ -62,6 +63,7 @@ class GateSequenceSolver:
         self.quantisation_decimals = quantisation_decimals
         self._quantisation_scale = 10**quantisation_decimals
         self.parallel_layers = bool(parallel_layers)
+        self.bit_order = normalize_bit_order(bit_order)
 
         gate_symbols = allowed_gates if allowed_gates is not None else SUPPORTED_GATES.keys()
         gates: List[Gate] = []
@@ -345,7 +347,9 @@ class GateSequenceSolver:
     def _apply_layer(
         self, state_vector: Tuple[complex, ...], layer_ops: LayerOperations
     ) -> Tuple[complex, ...]:
-        return apply_layer_operations(state_vector, layer_ops, self.num_qubits)
+        return apply_layer_operations(
+            state_vector, layer_ops, self.num_qubits, bit_order=self.bit_order
+        )
 
     def _select_identity_for_layer(self, depth: int) -> Optional[LayerOperations]:
         fixed_ops = self.fixed_operations.get(depth)
@@ -396,7 +400,9 @@ class GateSequenceSolver:
         states: List[QuantumState] = []
         current_vec = start.amplitudes
         for layer_ops in layers:
-            current_vec = apply_layer_operations(current_vec, layer_ops, self.num_qubits)
+            current_vec = apply_layer_operations(
+                current_vec, layer_ops, self.num_qubits, bit_order=self.bit_order
+            )
             states.append(QuantumState(amplitudes=current_vec, num_qubits=self.num_qubits))
         return states
 
