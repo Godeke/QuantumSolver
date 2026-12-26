@@ -23,19 +23,53 @@
       ? () => performance.now()
       : () => Date.now();
 
-  const GATE_ORDER = ["H", "X", "Y", "Z", "S", "SX", "T", "I", "CTRL", "CNOT"];
+  const GATE_ORDER = [
+    "H",
+    "X",
+    "Y",
+    "Z",
+    "S",
+    "SDG",
+    "SX",
+    "SXDG",
+    "SY",
+    "T",
+    "TDG",
+    "R4",
+    "I",
+    "CTRL",
+    "NCTRL",
+    "CNOT",
+    "SWAP",
+  ];
+  const GATE_LABELS = {
+    SDG: "S†",
+    SXDG: "SX†",
+    TDG: "T†",
+    CTRL: "● CTRL",
+    NCTRL: "○ NCTRL",
+  };
   const GATE_DESCRIPTIONS = {
     H: "Hadamard — creates equal superposition",
     X: "Pauli-X — bit flip (NOT)",
     Y: "Pauli-Y — bit & phase flip",
     Z: "Pauli-Z — phase flip (π)",
-    S: "Phase gate — π/2 Z-rotation",
-    SX: "√X gate — π/2 X-rotation",
-    T: "T gate — π/4 Z-rotation",
+    S: "Phase gate — +π/2 Z-rotation",
+    SDG: "S† gate — −π/2 Z-rotation (inverse of S)",
+    SX: "√X gate — +π/2 X-rotation",
+    SXDG: "√X† gate — −π/2 X-rotation (inverse of √X)",
+    SY: "√Y gate — +π/2 Y-rotation",
+    T: "T gate — +π/4 Z-rotation",
+    TDG: "T† gate — −π/4 Z-rotation (inverse of T)",
+    R4: "P(π/8) gate — √T phase rotation (for 4-qubit QFT)",
     I: "Identity — no-op / pad step",
     CTRL: "Control dot (●) — turns all other gates in the same layer OFF unless this qubit is |1⟩",
+    NCTRL: "Anti-control dot (○) — turns all other gates in the same layer OFF unless this qubit is |0⟩",
     CNOT: "Controlled-NOT — flips target when control is |1⟩ (also enables layer controls)",
+    SWAP: "SWAP — exchanges the states of two qubits",
   };
+  const CONTROL_GATE_NAMES = new Set(["CTRL", "NCTRL"]);
+  const SYMMETRIC_TWO_QUBIT_GATES = new Set(["SWAP"]);
 
   // --- Gate Definitions ---
   function createGate(name, numQubits, matrixRows) {
@@ -89,14 +123,39 @@
     [[0, 0], [0, 1]],
   ]);
 
+  const SDG_GATE = createGate("SDG", 1, [
+    [[1, 0], [0, 0]],
+    [[0, 0], [0, -1]],
+  ]);
+
   const SX_GATE = createGate("SX", 1, [
     [[0.5, 0.5], [0.5, -0.5]],
     [[0.5, -0.5], [0.5, 0.5]],
   ]);
 
+  const SXDG_GATE = createGate("SXDG", 1, [
+    [[0.5, -0.5], [0.5, 0.5]],
+    [[0.5, 0.5], [0.5, -0.5]],
+  ]);
+
+  const SY_GATE = createGate("SY", 1, [
+    [[0.5, 0.5], [-0.5, -0.5]],
+    [[0.5, 0.5], [0.5, 0.5]],
+  ]);
+
   const T_GATE = createGate("T", 1, [
     [[1, 0], [0, 0]],
     [[0, 0], [Math.cos(Math.PI / 4), Math.sin(Math.PI / 4)]],
+  ]);
+
+  const TDG_GATE = createGate("TDG", 1, [
+    [[1, 0], [0, 0]],
+    [[0, 0], [Math.cos(-Math.PI / 4), Math.sin(-Math.PI / 4)]],
+  ]);
+
+  const R4_GATE = createGate("R4", 1, [
+    [[1, 0], [0, 0]],
+    [[0, 0], [Math.cos(Math.PI / 8), Math.sin(Math.PI / 8)]],
   ]);
 
   const ID_GATE = createGate("I", 1, [
@@ -109,11 +168,23 @@
     [[0, 0], [1, 0]],
   ]);
 
+  const NCTRL_GATE = createGate("NCTRL", 1, [
+    [[1, 0], [0, 0]],
+    [[0, 0], [1, 0]],
+  ]);
+
   const CNOT_GATE = createGate("CNOT", 2, [
     [[1, 0], [0, 0], [0, 0], [0, 0]],
     [[0, 0], [1, 0], [0, 0], [0, 0]],
     [[0, 0], [0, 0], [0, 0], [1, 0]],
     [[0, 0], [0, 0], [1, 0], [0, 0]],
+  ]);
+
+  const SWAP_GATE = createGate("SWAP", 2, [
+    [[1, 0], [0, 0], [0, 0], [0, 0]],
+    [[0, 0], [0, 0], [1, 0], [0, 0]],
+    [[0, 0], [1, 0], [0, 0], [0, 0]],
+    [[0, 0], [0, 0], [0, 0], [1, 0]],
   ]);
 
   const SUPPORTED_GATES = Object.freeze({
@@ -122,17 +193,25 @@
     Z: Z_GATE,
     H: H_GATE,
     S: S_GATE,
+    SDG: SDG_GATE,
     SX: SX_GATE,
+    SXDG: SXDG_GATE,
+    SY: SY_GATE,
     T: T_GATE,
+    TDG: TDG_GATE,
+    R4: R4_GATE,
     I: ID_GATE,
     CTRL: CTRL_GATE,
+    NCTRL: NCTRL_GATE,
     CNOT: CNOT_GATE,
+    SWAP: SWAP_GATE,
   });
 
   function getGateMetadata() {
     return GATE_ORDER.filter((name) => Boolean(SUPPORTED_GATES[name])).map((name) => ({
       name,
-      num_qubits: name === "CTRL" ? 2 : SUPPORTED_GATES[name].numQubits,
+      label: GATE_LABELS[name] || name,
+      num_qubits: CONTROL_GATE_NAMES.has(name) ? 2 : SUPPORTED_GATES[name].numQubits,
       arity: SUPPORTED_GATES[name].numQubits,
       description: GATE_DESCRIPTIONS[name] || name,
     }));
@@ -160,6 +239,9 @@
         }
         if (gate.name.toUpperCase() === "CNOT") {
           return `CNOT q${frozenTargets[0]}->q${frozenTargets[1]}`;
+        }
+        if (gate.name.toUpperCase() === "SWAP") {
+          return `SWAP q${frozenTargets[0]}<->q${frozenTargets[1]}`;
         }
         return `${gate.name} (${frozenTargets.map((q) => `q${q}`).join(",")})`;
       },
@@ -238,6 +320,21 @@
       return result;
     }
 
+    // Fast path for SWAP
+    if (gate.name === "SWAP" && targets.length === 2) {
+      const bitA = 1 << qubitBitPosition(targets[0], numQubits, order);
+      const bitB = 1 << qubitBitPosition(targets[1], numQubits, order);
+      const swapMask = bitA | bitB;
+      for (let idx = 0; idx < dimension; idx++) {
+        const hasA = (idx & bitA) !== 0;
+        const hasB = (idx & bitB) !== 0;
+        const dst = hasA !== hasB ? idx ^ swapMask : idx;
+        result[dst * 2] = vec[idx * 2];
+        result[dst * 2 + 1] = vec[idx * 2 + 1];
+      }
+      return result;
+    }
+
     // General n-qubit gate fallback (identical to Python apply_gate_matrix)
     const bitPositions = targets.map((q) => qubitBitPosition(q, numQubits, order));
     let targetMask = 0;
@@ -282,13 +379,18 @@
 
   function applyLayerFlat(vec, layerOps, numQubits, bitOrder = "msb") {
     const order = normalizeBitOrder(bitOrder);
-    let ctrlMask = 0;
+    let oneCtrlMask = 0;
+    let zeroCtrlMask = 0;
     const targetOps = [];
     for (let i = 0; i < layerOps.length; i++) {
       const op = layerOps[i];
       if (op.gate.name === "CTRL") {
         for (let j = 0; j < op.targets.length; j++) {
-          ctrlMask |= 1 << qubitBitPosition(op.targets[j], numQubits, order);
+          oneCtrlMask |= 1 << qubitBitPosition(op.targets[j], numQubits, order);
+        }
+      } else if (op.gate.name === "NCTRL") {
+        for (let j = 0; j < op.targets.length; j++) {
+          zeroCtrlMask |= 1 << qubitBitPosition(op.targets[j], numQubits, order);
         }
       } else {
         targetOps.push(op);
@@ -303,12 +405,14 @@
       transformed = applyGateFlat(transformed, op.gate, op.targets, numQubits, order);
     }
 
-    if (ctrlMask === 0) return transformed;
+    if (oneCtrlMask === 0 && zeroCtrlMask === 0) return transformed;
 
     const dim = 1 << numQubits;
     const out = new Float64Array(vec.length);
     for (let idx = 0; idx < dim; idx++) {
-      const src = (idx & ctrlMask) === ctrlMask ? transformed : vec;
+      const active =
+        (idx & oneCtrlMask) === oneCtrlMask && (idx & zeroCtrlMask) === 0;
+      const src = active ? transformed : vec;
       out[idx * 2] = src[idx * 2];
       out[idx * 2 + 1] = src[idx * 2 + 1];
     }
@@ -821,10 +925,18 @@
           }
         } else if (gate.numQubits === 2) {
           if (this.numQubits < 2) continue;
-          for (let control = 0; control < this.numQubits; control++) {
-            for (let target = 0; target < this.numQubits; target++) {
-              if (control === target) continue;
-              ops.push(createOperation(gate, [control, target]));
+          if (SYMMETRIC_TWO_QUBIT_GATES.has(gate.name)) {
+            for (let first = 0; first < this.numQubits; first++) {
+              for (let second = first + 1; second < this.numQubits; second++) {
+                ops.push(createOperation(gate, [first, second]));
+              }
+            }
+          } else {
+            for (let control = 0; control < this.numQubits; control++) {
+              for (let target = 0; target < this.numQubits; target++) {
+                if (control === target) continue;
+                ops.push(createOperation(gate, [control, target]));
+              }
             }
           }
         } else {
@@ -858,7 +970,7 @@
       let fixedHasTarget = false;
       let fixedHasCtrl = false;
       for (const op of fixedOps) {
-        if (op.gate.name === "CTRL") fixedHasCtrl = true;
+        if (CONTROL_GATE_NAMES.has(op.gate.name)) fixedHasCtrl = true;
         else if (op.gate.name !== "I") fixedHasTarget = true;
         for (const t of op.targets) {
           usedMask |= 1 << t;
@@ -882,7 +994,7 @@
           if (!identityOp) identityOp = op;
           continue;
         }
-        if (op.gate.name === "CTRL" && this.numQubits < 2) continue;
+        if (CONTROL_GATE_NAMES.has(op.gate.name) && this.numQubits < 2) continue;
         let opMask = 0;
         let minQ = op.targets[0];
         for (const t of op.targets) {
@@ -941,7 +1053,7 @@
         for (let i = 0; i < candidates.length; i++) {
           const item = candidates[i];
           if (item.mask & mask) continue;
-          const isCtrl = item.op.gate.name === "CTRL";
+          const isCtrl = CONTROL_GATE_NAMES.has(item.op.gate.name);
           chosen.push(item.op);
           backtrack(
             qubit + 1,
@@ -971,7 +1083,7 @@
             this.parallelLayers && this.numQubits > 1
               ? this._buildParallelCombinations([], allowed)
               : allowed
-                  .filter((op) => op.gate.name !== "CTRL")
+                  .filter((op) => !CONTROL_GATE_NAMES.has(op.gate.name))
                   .map((op) => ({ ops: [op], added: 1 }));
         }
         return this._defaultLayerCombinations;
@@ -988,7 +1100,7 @@
         result = [{ ops: fixedOps, added: 0 }];
       } else {
         result = allowed
-          .filter((op) => op.gate.name !== "CTRL")
+          .filter((op) => !CONTROL_GATE_NAMES.has(op.gate.name))
           .map((op) => ({ ops: [op], added: 1 }));
       }
       this._layerCombinationsCache.set(depth, result);
@@ -1244,7 +1356,7 @@
     const center = Math.floor(width / 2);
     const wires = Array.from({ length: numQubits }, () => Array(width).fill("─"));
 
-    const hasCtrl = ops.some((op) => op.gate.name === "CTRL");
+    const hasCtrl = ops.some((op) => CONTROL_GATE_NAMES.has(op.gate.name));
     if (hasCtrl) {
       const allQubits = [];
       for (const op of ops) {
@@ -1260,10 +1372,14 @@
     }
 
     for (const operation of ops) {
-      if (operation.gate.numQubits === 2 && operation.gate.name.toUpperCase() === "CNOT") {
-        const [control, target] = operation.targets;
-        const top = Math.min(control, target);
-        const bottom = Math.max(control, target);
+      if (
+        operation.gate.numQubits === 2 &&
+        (operation.gate.name.toUpperCase() === "CNOT" ||
+          operation.gate.name.toUpperCase() === "SWAP")
+      ) {
+        const [first, second] = operation.targets;
+        const top = Math.min(first, second);
+        const bottom = Math.max(first, second);
         for (let idx = top + 1; idx < bottom; idx++) {
           if (wires[idx][center] === "─") wires[idx][center] = "│";
         }
@@ -1273,6 +1389,8 @@
     for (const operation of ops) {
       if (operation.gate.name === "CTRL") {
         wires[operation.targets[0]][center] = "●";
+      } else if (operation.gate.name === "NCTRL") {
+        wires[operation.targets[0]][center] = "○";
       } else if (operation.gate.numQubits === 1) {
         const target = operation.targets[0];
         wires[target][center] = operation.gate.name.slice(0, 1) || "?";
@@ -1280,6 +1398,10 @@
         const [control, target] = operation.targets;
         wires[control][center] = "●";
         wires[target][center] = "X";
+      } else if (operation.gate.name.toUpperCase() === "SWAP") {
+        for (const qubit of operation.targets) {
+          wires[qubit][center] = "×";
+        }
       } else {
         const symbol = operation.gate.name.slice(0, 1) || "?";
         for (const qubit of operation.targets) {

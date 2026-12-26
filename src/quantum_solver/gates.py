@@ -111,6 +111,8 @@ class GateOperation:
             return f"{self.gate.name} q{self.targets[0]}"
         if self.gate.name.upper() == "CNOT":
             return f"CNOT q{self.targets[0]}->q{self.targets[1]}"
+        if self.gate.name.upper() == "SWAP":
+            return f"SWAP q{self.targets[0]}<->q{self.targets[1]}"
         target_list = ",".join(f"q{q}" for q in self.targets)
         return f"{self.gate.name} ({target_list})"
 
@@ -222,6 +224,14 @@ S_GATE = _create_single_qubit_gate(
     ],
 )
 
+SDG_GATE = _create_single_qubit_gate(
+    "SDG",
+    [
+        [1.0, 0.0],
+        [0.0, -1.0j],
+    ],
+)
+
 SX_GATE = _create_single_qubit_gate(
     "SX",
     [
@@ -230,11 +240,43 @@ SX_GATE = _create_single_qubit_gate(
     ],
 )
 
+SXDG_GATE = _create_single_qubit_gate(
+    "SXDG",
+    [
+        [0.5 - 0.5j, 0.5 + 0.5j],
+        [0.5 + 0.5j, 0.5 - 0.5j],
+    ],
+)
+
+SY_GATE = _create_single_qubit_gate(
+    "SY",
+    [
+        [0.5 + 0.5j, -0.5 - 0.5j],
+        [0.5 + 0.5j, 0.5 + 0.5j],
+    ],
+)
+
 T_GATE = _create_single_qubit_gate(
     "T",
     [
         [1.0, 0.0],
         [0.0, cmath.exp(1.0j * math.pi / 4.0)],
+    ],
+)
+
+TDG_GATE = _create_single_qubit_gate(
+    "TDG",
+    [
+        [1.0, 0.0],
+        [0.0, cmath.exp(-1.0j * math.pi / 4.0)],
+    ],
+)
+
+R4_GATE = _create_single_qubit_gate(
+    "R4",
+    [
+        [1.0, 0.0],
+        [0.0, cmath.exp(1.0j * math.pi / 8.0)],
     ],
 )
 
@@ -254,6 +296,14 @@ CTRL_GATE = _create_single_qubit_gate(
     ],
 )
 
+NCTRL_GATE = _create_single_qubit_gate(
+    "NCTRL",
+    [
+        [1.0, 0.0],
+        [0.0, 1.0],
+    ],
+)
+
 CNOT_GATE = _create_two_qubit_gate(
     "CNOT",
     [
@@ -264,6 +314,19 @@ CNOT_GATE = _create_two_qubit_gate(
     ],
 )
 
+SWAP_GATE = _create_two_qubit_gate(
+    "SWAP",
+    [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ],
+)
+
+CONTROL_GATE_NAMES = frozenset({"CTRL", "NCTRL"})
+SYMMETRIC_TWO_QUBIT_GATES = frozenset({"SWAP"})
+
 SUPPORTED_GATES = {
     gate.name: gate
     for gate in (
@@ -272,11 +335,18 @@ SUPPORTED_GATES = {
         Z_GATE,
         H_GATE,
         S_GATE,
+        SDG_GATE,
         SX_GATE,
+        SXDG_GATE,
+        SY_GATE,
         T_GATE,
+        TDG_GATE,
+        R4_GATE,
         ID_GATE,
         CTRL_GATE,
+        NCTRL_GATE,
         CNOT_GATE,
+        SWAP_GATE,
     )
 }
 
@@ -288,27 +358,33 @@ def apply_layer_operations(
     *,
     bit_order: str = "msb",
 ) -> Tuple[complex, ...]:
-    """Apply a layer of disjoint operations, honoring any CTRL qubits in the layer.
+    """Apply a layer of disjoint operations, honoring any CTRL/NCTRL qubits in the layer.
 
-    When one or more ``CTRL`` operations are present on a layer, every other
-    gate in that layer acts only on basis states where all control qubits are |1>.
+    ``CTRL`` requires its control qubit to be |1>; ``NCTRL`` (anti-control) requires
+    its control qubit to be |0>. Every other gate in the layer acts only on basis
+    states satisfying all control conditions.
     """
 
     order = normalize_bit_order(bit_order)
-    ctrl_mask = 0
+    one_ctrl_mask = 0
+    zero_ctrl_mask = 0
     target_ops = []
     for op in operations:
         if op.gate.name == "CTRL":
             for qubit in op.targets:
                 bit_pos = (num_qubits - 1 - qubit) if order == "msb" else qubit
-                ctrl_mask |= 1 << bit_pos
+                one_ctrl_mask |= 1 << bit_pos
+        elif op.gate.name == "NCTRL":
+            for qubit in op.targets:
+                bit_pos = (num_qubits - 1 - qubit) if order == "msb" else qubit
+                zero_ctrl_mask |= 1 << bit_pos
         else:
             target_ops.append(op)
 
     if not target_ops:
         return state
 
-    if ctrl_mask == 0:
+    if one_ctrl_mask == 0 and zero_ctrl_mask == 0:
         current = state
         for op in target_ops:
             current = op.apply(current, num_qubits, bit_order=order)
@@ -319,6 +395,8 @@ def apply_layer_operations(
         transformed = op.apply(transformed, num_qubits, bit_order=order)
 
     return tuple(
-        transformed[idx] if (idx & ctrl_mask) == ctrl_mask else state[idx]
+        transformed[idx]
+        if ((idx & one_ctrl_mask) == one_ctrl_mask and (idx & zero_ctrl_mask) == 0)
+        else state[idx]
         for idx in range(len(state))
     )

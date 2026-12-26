@@ -20,10 +20,18 @@
   --gate-Y: #fbbf24;
   --gate-Z: #a78bfa;
   --gate-S: #818cf8;
+  --gate-SDG: #6366f1;
   --gate-SX: #f472b6;
+  --gate-SXDG: #ec4899;
+  --gate-SY: #f59e0b;
   --gate-T: #2dd4bf;
+  --gate-TDG: #14b8a6;
+  --gate-R4: #22d3ee;
   --gate-I: #94a3b8;
+  --gate-CTRL: #34d399;
+  --gate-NCTRL: #38bdf8;
   --gate-CNOT: #34d399;
+  --gate-SWAP: #fb923c;
 
   --radius: 10px;
   --radius-sm: 6px;
@@ -838,19 +846,19 @@ kbd {
   background: rgba(52, 211, 153, 0.24);
 }
 
-/* Horizontal CNOT / CTRL connector segments across qubits in a layer */
+/* Horizontal CNOT / CTRL / NCTRL / SWAP connector segments across qubits in a layer */
 .cnot-hline {
   position: absolute;
   top: 50%;
   height: 2px;
   transform: translateY(-50%);
-  background: var(--gate-CNOT);
+  background: var(--line-color, var(--gate-CNOT));
   pointer-events: none;
   z-index: 1;
 }
 
 .cnot-hline.solved-line {
-  border-top: 2px dashed var(--gate-CNOT);
+  border-top: 2px dashed var(--line-color, var(--gate-CNOT));
   background: transparent;
   height: 0;
 }
@@ -935,6 +943,22 @@ kbd {
   border: 2px dashed var(--gate-CNOT);
 }
 
+.nctrl-dot {
+  position: relative;
+  z-index: 2;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #0d1422;
+  border: 2.5px solid var(--gate-NCTRL);
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.25);
+}
+
+.nctrl-dot.is-solved {
+  background: #0b101b;
+  border: 2px dashed var(--gate-NCTRL);
+}
+
 .cnot-target-circle {
   position: relative;
   z-index: 2;
@@ -957,13 +981,44 @@ kbd {
   color: var(--gate-CNOT);
 }
 
+.swap-cross {
+  position: relative;
+  z-index: 2;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: rgba(251, 146, 60, 0.16);
+  border: 2px solid var(--gate-SWAP);
+  color: #ffffff;
+  font-family: var(--font-mono);
+  font-size: 16px;
+  font-weight: 800;
+  display: grid;
+  place-items: center;
+  line-height: 1;
+  user-select: none;
+}
+
+.swap-cross.is-solved {
+  background: #0b101b;
+  border-style: dashed;
+  color: var(--gate-SWAP);
+}
+
+.cnot-ctrl-dot.is-solved.is-stale,
+.nctrl-dot.is-solved.is-stale,
+.cnot-target-circle.is-solved.is-stale,
+.swap-cross.is-solved.is-stale {
+  opacity: 0.45;
+}
+
 .cnot-pending-pill {
   position: relative;
   z-index: 2;
   padding: 2px 6px;
   border-radius: 999px;
-  background: var(--gate-CNOT);
-  color: #052e16;
+  background: var(--gate-color, var(--gate-CNOT));
+  color: #09101d;
   font-family: var(--font-mono);
   font-size: 10px;
   font-weight: 800;

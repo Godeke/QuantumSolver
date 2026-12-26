@@ -298,6 +298,109 @@ class GateSequenceSolverTest(unittest.TestCase):
         added_gates = sum(len(layer) for layer in result.layer_operations) - 5
         self.assertEqual(added_gates, 3)
 
+    def test_new_single_qubit_operator_identities(self) -> None:
+        psi = QuantumState.from_amplitudes([complex(0.6, -0.2), complex(-0.3, 0.7)])
+
+        def assert_states_close(a: QuantumState, b: QuantumState) -> None:
+            for za, zb in zip(a.amplitudes, b.amplitudes):
+                self.assertAlmostEqual(za.real, zb.real, places=7)
+                self.assertAlmostEqual(za.imag, zb.imag, places=7)
+
+        # S * SDG = I, T * TDG = I, SX * SXDG = I
+        for g1, g2 in (("S", "SDG"), ("T", "TDG"), ("SX", "SXDG")):
+            res = psi.apply(GateOperation(SUPPORTED_GATES[g1], (0,))).apply(
+                GateOperation(SUPPORTED_GATES[g2], (0,))
+            )
+            assert_states_close(res, psi)
+
+        # SY * SY = Y
+        sy_sq = psi.apply(GateOperation(SUPPORTED_GATES["SY"], (0,))).apply(
+            GateOperation(SUPPORTED_GATES["SY"], (0,))
+        )
+        y_psi = psi.apply(GateOperation(SUPPORTED_GATES["Y"], (0,)))
+        assert_states_close(sy_sq, y_psi)
+
+        # R4 * R4 = T
+        r4_sq = psi.apply(GateOperation(SUPPORTED_GATES["R4"], (0,))).apply(
+            GateOperation(SUPPORTED_GATES["R4"], (0,))
+        )
+        t_psi = psi.apply(GateOperation(SUPPORTED_GATES["T"], (0,)))
+        assert_states_close(r4_sq, t_psi)
+
+    def test_nctrl_zero_controlled_layer_and_combined_controls(self) -> None:
+        from quantum_solver.gates import apply_layer_operations
+
+        ops = (
+            GateOperation(SUPPORTED_GATES["NCTRL"], (0,)),
+            GateOperation(SUPPORTED_GATES["X"], (1,)),
+        )
+        # Big-Endian: |00> (idx 0) has q0=0 -> X fires on q1 -> |01> (idx 1)
+        s00 = QuantumState.from_amplitudes([1.0, 0.0, 0.0, 0.0])
+        out00 = apply_layer_operations(s00.amplitudes, ops, 2, bit_order="msb")
+        self.assertAlmostEqual(out00[1].real, 1.0, places=7)
+
+        # Big-Endian: |10> (idx 2) has q0=1 -> NCTRL turns X off -> stays |10>
+        s10 = QuantumState.from_amplitudes([0.0, 0.0, 1.0, 0.0])
+        out10 = apply_layer_operations(s10.amplitudes, ops, 2, bit_order="msb")
+        self.assertEqual(out10, s10.amplitudes)
+
+        # Combined CTRL q0 + NCTRL q1 + X q2 on 3 qubits fires only on |10_> (indices 4 <-> 5)
+        mixed_ops = (
+            GateOperation(SUPPORTED_GATES["CTRL"], (0,)),
+            GateOperation(SUPPORTED_GATES["NCTRL"], (1,)),
+            GateOperation(SUPPORTED_GATES["X"], (2,)),
+        )
+        s100 = QuantumState.from_amplitudes([0.0] * 4 + [1.0] + [0.0] * 3)
+        out100 = apply_layer_operations(s100.amplitudes, mixed_ops, 3, bit_order="msb")
+        self.assertAlmostEqual(out100[5].real, 1.0, places=7)
+
+        s110 = QuantumState.from_amplitudes([0.0] * 6 + [1.0, 0.0])
+        out110 = apply_layer_operations(s110.amplitudes, mixed_ops, 3, bit_order="msb")
+        self.assertEqual(out110, s110.amplitudes)
+
+    def test_swap_fredkin_and_solver_synthesis(self) -> None:
+        from quantum_solver.gates import apply_layer_operations
+
+        # SWAP exchanges |01> (idx 1) -> |10> (idx 2) in 1 layer
+        start = QuantumState.from_amplitudes([0.0, 1.0, 0.0, 0.0])
+        target = QuantumState.from_amplitudes([0.0, 0.0, 1.0, 0.0])
+        solver = GateSequenceSolver(num_qubits=2, allowed_gates=["SWAP"])
+        result = solver.solve(start, target, max_layers=1)
+        self.assertTrue(result.success)
+        self.assertEqual(result.layers_used, 1)
+        self.assertEqual(result.sequence[0].gate.name, "SWAP")
+        self.assertEqual(result.sequence[0].targets, (0, 1))
+
+        # Fredkin (CTRL q0 + SWAP q1,q2): |110> (idx 6) -> |101> (idx 5), |010> (idx 2) unchanged
+        fredkin = (
+            GateOperation(SUPPORTED_GATES["CTRL"], (0,)),
+            GateOperation(SUPPORTED_GATES["SWAP"], (1, 2)),
+        )
+        s110 = QuantumState.from_amplitudes([0.0] * 6 + [1.0, 0.0])
+        out110 = apply_layer_operations(s110.amplitudes, fredkin, 3, bit_order="msb")
+        self.assertAlmostEqual(out110[5].real, 1.0, places=7)
+
+        s010 = QuantumState.from_amplitudes([0.0, 0.0, 1.0] + [0.0] * 5)
+        out010 = apply_layer_operations(s010.amplitudes, fredkin, 3, bit_order="msb")
+        self.assertEqual(out010, s010.amplitudes)
+
+        # Timeline rendering includes ○ for NCTRL and × for SWAP
+        nctrl_swap_timeline = render_timeline(
+            s010,
+            [],
+            intermediate_states=[QuantumState.from_amplitudes(out110)],
+            final_state=QuantumState.from_amplitudes(out110),
+            layer_operations=[
+                (
+                    GateOperation(SUPPORTED_GATES["NCTRL"], (0,)),
+                    GateOperation(SUPPORTED_GATES["SWAP"], (1, 2)),
+                )
+            ],
+        )
+        self.assertIn("○", nctrl_swap_timeline)
+        self.assertIn("×", nctrl_swap_timeline)
+        self.assertIn("SWAP q1<->q2", nctrl_swap_timeline)
+
 
 if __name__ == "__main__":
     unittest.main()

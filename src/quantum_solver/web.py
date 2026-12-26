@@ -23,18 +23,50 @@ from .timeline import render_timeline
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 STANDALONE_DIR = Path(__file__).resolve().parents[2] / "docs"
-GATE_ORDER = ("H", "X", "Y", "Z", "S", "SX", "T", "I", "CTRL", "CNOT")
+GATE_ORDER = (
+    "H",
+    "X",
+    "Y",
+    "Z",
+    "S",
+    "SDG",
+    "SX",
+    "SXDG",
+    "SY",
+    "T",
+    "TDG",
+    "R4",
+    "I",
+    "CTRL",
+    "NCTRL",
+    "CNOT",
+    "SWAP",
+)
+GATE_LABELS = {
+    "SDG": "S†",
+    "SXDG": "SX†",
+    "TDG": "T†",
+    "CTRL": "● CTRL",
+    "NCTRL": "○ NCTRL",
+}
 GATE_DESCRIPTIONS = {
     "H": "Hadamard — creates equal superposition",
     "X": "Pauli-X — bit flip (NOT)",
     "Y": "Pauli-Y — bit & phase flip",
     "Z": "Pauli-Z — phase flip (π)",
-    "S": "Phase gate — π/2 Z-rotation",
-    "SX": "√X gate — π/2 X-rotation",
-    "T": "T gate — π/4 Z-rotation",
+    "S": "Phase gate — +π/2 Z-rotation",
+    "SDG": "S† gate — −π/2 Z-rotation (inverse of S)",
+    "SX": "√X gate — +π/2 X-rotation",
+    "SXDG": "√X† gate — −π/2 X-rotation (inverse of √X)",
+    "SY": "√Y gate — +π/2 Y-rotation",
+    "T": "T gate — +π/4 Z-rotation",
+    "TDG": "T† gate — −π/4 Z-rotation (inverse of T)",
+    "R4": "P(π/8) gate — √T phase rotation (for 4-qubit QFT)",
     "I": "Identity — no-op / pad step",
     "CTRL": "Control dot (●) — turns all other gates in the same layer OFF unless this qubit is |1⟩",
+    "NCTRL": "Anti-control dot (○) — turns all other gates in the same layer OFF unless this qubit is |0⟩",
     "CNOT": "Controlled-NOT — flips target when control is |1⟩ (also enables layer controls)",
+    "SWAP": "SWAP — exchanges the states of two qubits",
 }
 SAFE_EXAMPLE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.json$")
 MAX_BODY_BYTES = 1_048_576  # 1 MiB
@@ -66,7 +98,8 @@ def _gate_metadata() -> List[Dict[str, Any]]:
     return [
         {
             "name": name,
-            "num_qubits": 2 if name == "CTRL" else SUPPORTED_GATES[name].num_qubits,
+            "label": GATE_LABELS.get(name, name),
+            "num_qubits": 2 if name in ("CTRL", "NCTRL") else SUPPORTED_GATES[name].num_qubits,
             "arity": SUPPORTED_GATES[name].num_qubits,
             "description": GATE_DESCRIPTIONS.get(name, name),
         }

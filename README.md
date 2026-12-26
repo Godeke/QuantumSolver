@@ -62,7 +62,7 @@ Pass `--no-browser` if you don't want the browser opened automatically, or `--ho
 
 ### Web UI highlights
 
-- **Clickable circuit grid:** Select a gate from the palette (or press `H`, `X`, `Y`, `Z`, `S`, `Q` for `SX`, `T`, `I`, `C` for `CNOT`, `E` for eraser) and click cells to pin `fixed_gates` (right-click to clear). Click any layer header (`L1`, `L2`, …) to set `layer_gate_constraints` or insert/duplicate/delete layers while automatically shifting indices.
+- **Clickable circuit grid:** Select a gate from the palette (or press `H`, `X`, `Y`, `Z`, `S`, `Q` for `SX`, `T`, `I`, `K` for `CTRL`, `N` for `NCTRL`, `C` for `CNOT`, `W` for `SWAP`, `E` for eraser) and click cells to pin `fixed_gates` (right-click to clear). Click any layer header (`L1`, `L2`, …) to set `layer_gate_constraints` or insert/duplicate/delete layers while automatically shifting indices.
 - **Fast state setup:** Use one-click basis/Bell/GHZ/phase presets, Cartesian math expressions (e.g. `1/sqrt(2)`, `cos(pi/4)`), Polar `(r, θ°)` with quick phase chips, or an interactive Gate Builder to construct initial and target states.
 - **Solve & inspect in place:** Press `Ctrl+Enter` to run the solver with a configurable time limit, overlay solved gates directly onto the grid, scrub through intermediate quantum states, view the ASCII timeline, and import/export or save CLI-compatible JSON directly to `examples/`.
 
@@ -95,5 +95,6 @@ A full vanilla JavaScript port of the solver lives in `docs/` (`docs/index.html`
 
 ## Supported gates
 
-Single-qubit: `I`, `X`, `Y`, `Z`, `H`, `S`, `SX`, `T`  
-Two-qubit: `CNOT` (control listed first).
+- **Single-qubit:** `I`, `X`, `Y`, `Z`, `H`, `S`, `SDG` ($S^\dagger$), `SX` ($\sqrt{X}$), `SXDG` ($\sqrt{X}^\dagger$), `SY` ($\sqrt{Y}$), `T`, `TDG` ($T^\dagger$), `R4` ($\sqrt{T} = P(\pi/8)$)
+- **Layer controls:** `CTRL` (`●`, 1-controlled layer modifier — fires other gates in the layer when the control qubit is $|1\rangle$), `NCTRL` (`○`, 0-controlled anti-control modifier — fires when the control qubit is $|0\rangle$)
+- **Two-qubit:** `CNOT` (control listed first), `SWAP` (exchanges two qubits; combines with `CTRL`/`NCTRL` for Fredkin `CSWAP`)

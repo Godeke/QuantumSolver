@@ -7,7 +7,15 @@ import threading
 import time
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
-from .gates import SUPPORTED_GATES, Gate, GateOperation, apply_layer_operations, normalize_bit_order
+from .gates import (
+    CONTROL_GATE_NAMES,
+    SUPPORTED_GATES,
+    SYMMETRIC_TWO_QUBIT_GATES,
+    Gate,
+    GateOperation,
+    apply_layer_operations,
+    normalize_bit_order,
+)
 from .state import QuantumState
 
 
@@ -180,11 +188,16 @@ class GateSequenceSolver:
             elif gate.num_qubits == 2:
                 if self.num_qubits < 2:
                     continue
-                for control in range(self.num_qubits):
-                    for target in range(self.num_qubits):
-                        if control == target:
-                            continue
-                        operations.append(GateOperation(gate=gate, targets=(control, target)))
+                if gate.name in SYMMETRIC_TWO_QUBIT_GATES:
+                    for first in range(self.num_qubits):
+                        for second in range(first + 1, self.num_qubits):
+                            operations.append(GateOperation(gate=gate, targets=(first, second)))
+                else:
+                    for control in range(self.num_qubits):
+                        for target in range(self.num_qubits):
+                            if control == target:
+                                continue
+                            operations.append(GateOperation(gate=gate, targets=(control, target)))
             else:
                 raise NotImplementedError(
                     f"Gate {gate.name} with arity {gate.num_qubits} is not supported in solver."
@@ -213,7 +226,7 @@ class GateSequenceSolver:
         used_mask = 0
         fixed_has_target_gate = False
         for op in fixed_ops:
-            if op.gate.name not in ("CTRL", "I"):
+            if op.gate.name not in CONTROL_GATE_NAMES and op.gate.name != "I":
                 fixed_has_target_gate = True
             for target in op.targets:
                 used_mask |= 1 << target
@@ -238,7 +251,7 @@ class GateSequenceSolver:
                 if identity_op is None:
                     identity_op = op
                 continue
-            if op.gate.name == "CTRL" and self.num_qubits < 2:
+            if op.gate.name in CONTROL_GATE_NAMES and self.num_qubits < 2:
                 continue
             op_mask = 0
             for target in op.targets:
@@ -298,7 +311,7 @@ class GateSequenceSolver:
             for op, op_mask in ops_by_min_qubit[qubit]:
                 if op_mask & mask:
                     continue
-                is_ctrl = op.gate.name == "CTRL"
+                is_ctrl = op.gate.name in CONTROL_GATE_NAMES
                 chosen.append(op)
                 backtrack(
                     qubit + 1,
@@ -308,7 +321,7 @@ class GateSequenceSolver:
                 )
                 chosen.pop()
 
-        fixed_has_ctrl = any(op.gate.name == "CTRL" for op in fixed_ops)
+        fixed_has_ctrl = any(op.gate.name in CONTROL_GATE_NAMES for op in fixed_ops)
         backtrack(0, used_mask, fixed_has_target_gate, fixed_has_ctrl)
         # Prefer fewer added gates first, preserving allowed_ops order for ties.
         combos.sort(key=lambda item: (item[0], item[1]))
@@ -325,7 +338,7 @@ class GateSequenceSolver:
                     self._default_layer_combinations = self._build_parallel_combinations((), allowed)
                 else:
                     self._default_layer_combinations = tuple(
-                        ((op,), 1) for op in allowed if op.gate.name != "CTRL"
+                        ((op,), 1) for op in allowed if op.gate.name not in CONTROL_GATE_NAMES
                     )
             return self._default_layer_combinations
 
@@ -339,7 +352,9 @@ class GateSequenceSolver:
         elif fixed_ops is not None:
             result = ((fixed_ops, 0),)
         else:
-            result = tuple(((op,), 1) for op in allowed if op.gate.name != "CTRL")
+            result = tuple(
+                ((op,), 1) for op in allowed if op.gate.name not in CONTROL_GATE_NAMES
+            )
 
         self._layer_combinations_cache[depth] = result
         return result

@@ -5,7 +5,7 @@ import shutil
 import subprocess
 import unittest
 
-from quantum_solver.config import parse_config, simulate_operations, solve_config
+from quantum_solver.config import parse_config, simulate_layers, simulate_operations, solve_config
 from quantum_solver.persistence import result_to_payload
 from quantum_solver.timeline import render_timeline
 
@@ -64,11 +64,17 @@ class JsSolverParityTest(unittest.TestCase):
             {"gate": "Y", "targets": [0]},
             {"gate": "Z", "targets": [1]},
             {"gate": "S", "targets": [0]},
+            {"gate": "SDG", "targets": [1]},
             {"gate": "SX", "targets": [1]},
+            {"gate": "SXDG", "targets": [0]},
+            {"gate": "SY", "targets": [1]},
             {"gate": "T", "targets": [0]},
+            {"gate": "TDG", "targets": [1]},
+            {"gate": "R4", "targets": [0]},
             {"gate": "I", "targets": [1]},
             {"gate": "CNOT", "targets": [0, 1]},
             {"gate": "CNOT", "targets": [1, 0]},
+            {"gate": "SWAP", "targets": [0, 1]},
         ]
         py_puzzle = parse_config(
             {
@@ -241,6 +247,123 @@ class JsSolverParityTest(unittest.TestCase):
 
                 self.assertTrue(py_payload["success"])
                 self.assertTrue(js_payload["success"])
+                self.assertEqual(py_payload["layers"], js_payload["layers"])
+                self._assert_amplitudes_close(
+                    py_payload["final_state"]["amplitudes"],
+                    js_payload["final_state"]["amplitudes"],
+                )
+
+    def test_new_operators_layer_simulation_and_solve_parity(self) -> None:
+        # 1. Layer simulation parity with NCTRL, CTRL+NCTRL, and Fredkin (CTRL+SWAP)
+        initial_3q = [
+            [0.2, 0.1],
+            [-0.1, 0.3],
+            [0.4, -0.2],
+            [0.05, 0.15],
+            [-0.3, -0.1],
+            [0.25, 0.35],
+            [-0.2, 0.45],
+            [0.3, -0.25],
+        ]
+        layers = [
+            [
+                {"gate": "NCTRL", "targets": [0]},
+                {"gate": "SDG", "targets": [1]},
+                {"gate": "SY", "targets": [2]},
+            ],
+            [
+                {"gate": "CTRL", "targets": [0]},
+                {"gate": "NCTRL", "targets": [1]},
+                {"gate": "R4", "targets": [2]},
+            ],
+            [
+                {"gate": "CTRL", "targets": [0]},
+                {"gate": "SWAP", "targets": [1, 2]},
+            ],
+            [
+                {"gate": "SXDG", "targets": [0]},
+                {"gate": "TDG", "targets": [1]},
+            ],
+        ]
+        py_dummy = parse_config(
+            {
+                "num_qubits": 3,
+                "layers": 1,
+                "initial_state": initial_3q,
+                "target_state": initial_3q,
+            }
+        )
+        py_layer_steps = simulate_layers(3, py_dummy.initial_state, layers, bit_order="msb")
+        js_sim = self._simulate_js(
+            {
+                "num_qubits": 3,
+                "initial_state": initial_3q,
+                "layers": layers,
+                "bit_order": "msb",
+            }
+        )
+        self.assertEqual(len(py_layer_steps), len(js_sim["steps"]))
+        for (_, py_state), js_step in zip(py_layer_steps, js_sim["steps"]):
+            py_pairs = [[a.real, a.imag] for a in py_state.amplitudes]
+            self._assert_amplitudes_close(py_pairs, js_step["state"]["amplitudes"])
+
+        # 2. Solve parity with SWAP + NCTRL + SDG/TDG/R4
+        amp = 1.0 / math.sqrt(2.0)
+        cases = [
+            {
+                "name": "swap_one_layer",
+                "config": {
+                    "num_qubits": 2,
+                    "layers": 2,
+                    "initial_state": [[0, 0], [1, 0], [0, 0], [0, 0]],
+                    "target_state": [[0, 0], [0, 0], [1, 0], [0, 0]],
+                    "allowed_gates": ["SWAP", "H"],
+                },
+            },
+            {
+                "name": "nctrl_zero_controlled_flip",
+                "config": {
+                    "num_qubits": 2,
+                    "layers": 1,
+                    "initial_state": [[amp, 0], [0, 0], [amp, 0], [0, 0]],
+                    "target_state": [[0, 0], [amp, 0], [amp, 0], [0, 0]],
+                    "allowed_gates": ["X", "NCTRL"],
+                },
+            },
+            {
+                "name": "adjoint_phase_tdg",
+                "config": {
+                    "num_qubits": 1,
+                    "layers": 2,
+                    "initial_state": [[1, 0], [0, 0]],
+                    "target_state": [[amp, 0], [0.5, -0.5]],
+                    "allowed_gates": ["H", "TDG"],
+                },
+            },
+            {
+                "name": "r4_phase_synthesis",
+                "config": {
+                    "num_qubits": 1,
+                    "layers": 2,
+                    "initial_state": [[1, 0], [0, 0]],
+                    "target_state": [
+                        [amp, 0],
+                        [amp * math.cos(math.pi / 8), amp * math.sin(math.pi / 8)],
+                    ],
+                    "allowed_gates": ["H", "R4"],
+                },
+            },
+        ]
+        for case in cases:
+            with self.subTest(case=case["name"]):
+                py_res = solve_config(parse_config(case["config"]), timeout_seconds=5.0)
+                py_payload = result_to_payload(py_res)
+                js_out = self._solve_js(case["config"], timeout_seconds=5.0)
+                js_payload = js_out["result"]
+
+                self.assertTrue(py_payload["success"])
+                self.assertTrue(js_payload["success"])
+                self.assertEqual(py_payload["layers_used"], js_payload["layers_used"])
                 self.assertEqual(py_payload["layers"], js_payload["layers"])
                 self._assert_amplitudes_close(
                     py_payload["final_state"]["amplitudes"],

@@ -11,12 +11,35 @@
     Y: "var(--gate-Y)",
     Z: "var(--gate-Z)",
     S: "var(--gate-S)",
+    SDG: "var(--gate-SDG)",
     SX: "var(--gate-SX)",
+    SXDG: "var(--gate-SXDG)",
+    SY: "var(--gate-SY)",
     T: "var(--gate-T)",
+    TDG: "var(--gate-TDG)",
+    R4: "var(--gate-R4)",
     I: "var(--gate-I)",
-    CTRL: "var(--gate-CNOT)",
+    CTRL: "var(--gate-CTRL)",
+    NCTRL: "var(--gate-NCTRL)",
     CNOT: "var(--gate-CNOT)",
+    SWAP: "var(--gate-SWAP)",
   };
+
+  const TWO_QUBIT_PLACEMENT_GATES = new Set(["CNOT", "SWAP"]);
+  const CONTROL_GATES = new Set(["CTRL", "NCTRL"]);
+  const GATE_NODE_LABELS = {
+    SDG: "S†",
+    SXDG: "SX†",
+    TDG: "T†",
+  };
+
+  function gateButtonLabel(gate) {
+    return gate.label || gate.name;
+  }
+
+  function gateNodeLabel(gateName) {
+    return GATE_NODE_LABELS[gateName] || gateName;
+  }
 
   const SQRT_HALF = Math.SQRT1_2;
 
@@ -44,7 +67,7 @@
       target: { single: 0, ctrl: 0, tgt: 1 },
     },
     activeTool: "H",
-    pendingCnot: null,
+    pendingTwoQubit: null, // { gate: "CNOT" | "SWAP", step, first }
     selectedLayer: null,
     solution: null,
     solutionStale: false,
@@ -574,12 +597,13 @@
       initial: { single: 0, ctrl: 0, tgt: Math.min(1, numQubits - 1) },
       target: { single: 0, ctrl: 0, tgt: Math.min(1, numQubits - 1) },
     };
-    state.pendingCnot = null;
+    state.pendingTwoQubit = null;
     state.selectedLayer = null;
     state.solution = null;
     state.solutionStale = false;
     state.inspectedStep = 0;
-    if ((state.activeTool === "CNOT" || state.activeTool === "CTRL") && numQubits < 2) {
+    const activeGateDef = state.gates.find((g) => g.name === state.activeTool);
+    if (activeGateDef && activeGateDef.num_qubits > numQubits) {
       state.activeTool = "H";
     }
     state.currentExampleName = sourceLabel;
@@ -622,13 +646,13 @@
       target: { single: 0, ctrl: 0, tgt: Math.min(1, clamped - 1) },
     };
 
-    if (clamped < 2) {
-      state.globalGates.delete("CNOT");
-      state.globalGates.delete("CTRL");
-      if (state.activeTool === "CNOT" || state.activeTool === "CTRL") state.activeTool = "H";
-      for (const [, set] of state.layerConstraints) {
-        set.delete("CNOT");
-        set.delete("CTRL");
+    for (const g of state.gates) {
+      if (g.num_qubits > clamped) {
+        state.globalGates.delete(g.name);
+        if (state.activeTool === g.name) state.activeTool = "H";
+        for (const [, set] of state.layerConstraints) {
+          set.delete(g.name);
+        }
       }
     }
 
@@ -648,7 +672,7 @@
       state.globalGates.add("H");
     }
 
-    state.pendingCnot = null;
+    state.pendingTwoQubit = null;
     markModified();
     renderAll();
   }
@@ -667,8 +691,8 @@
     if (state.selectedLayer !== null && state.selectedLayer > clamped) {
       state.selectedLayer = clamped;
     }
-    if (state.pendingCnot && state.pendingCnot.step > clamped) {
-      state.pendingCnot = null;
+    if (state.pendingTwoQubit && state.pendingTwoQubit.step > clamped) {
+      state.pendingTwoQubit = null;
     }
     markModified();
     renderAll();
@@ -691,7 +715,7 @@
     state.fixedGates = nextFixed;
     state.layerConstraints = nextConstraints;
     state.selectedLayer = position;
-    state.pendingCnot = null;
+    state.pendingTwoQubit = null;
     markModified();
     renderAll();
   }
@@ -736,7 +760,7 @@
     state.fixedGates = nextFixed;
     state.layerConstraints = nextConstraints;
     state.selectedLayer = Math.min(position, state.layers);
-    state.pendingCnot = null;
+    state.pendingTwoQubit = null;
     markModified();
     renderAll();
   }
@@ -933,8 +957,8 @@
       btn.type = "button";
       btn.className = `gate-pill${active ? " active" : ""}`;
       btn.style.setProperty("--gate-color", GATE_COLORS[gate.name] || "var(--accent)");
-      btn.textContent = gate.name;
-      btn.title = disabled ? `${gate.name} requires at least ${gate.num_qubits} qubits` : gate.description;
+      btn.textContent = gateButtonLabel(gate);
+      btn.title = disabled ? `${gateButtonLabel(gate)} requires at least ${gate.num_qubits} qubits` : gate.description;
       btn.disabled = disabled;
       btn.addEventListener("click", () => {
         if (state.globalGates.has(gate.name)) {
@@ -962,14 +986,14 @@
       btn.type = "button";
       btn.className = `tool-btn${state.activeTool === gate.name ? " active" : ""}`;
       btn.style.setProperty("--gate-color", GATE_COLORS[gate.name] || "var(--accent)");
-      btn.textContent = gate.name;
+      btn.textContent = gateButtonLabel(gate);
       btn.title = disabled
-        ? `${gate.name} requires at least ${gate.num_qubits} qubits`
+        ? `${gateButtonLabel(gate)} requires at least ${gate.num_qubits} qubits`
         : `${gate.description} (click cell to pin)`;
       btn.disabled = disabled;
       btn.addEventListener("click", () => {
         state.activeTool = gate.name;
-        state.pendingCnot = null;
+        state.pendingTwoQubit = null;
         renderToolPalette();
         renderCircuitGrid();
       });
@@ -983,21 +1007,32 @@
     eraser.title = "Click any cell to remove a fixed gate";
     eraser.addEventListener("click", () => {
       state.activeTool = "ERASE";
-      state.pendingCnot = null;
+      state.pendingTwoQubit = null;
       renderToolPalette();
       renderCircuitGrid();
     });
     palette.appendChild(eraser);
 
     const hint = $("paletteHint");
-    if (state.pendingCnot) {
-      hint.textContent = `CNOT control set at ${qLabel(state.pendingCnot.control)} on L${state.pendingCnot.step} — click target qubit in L${state.pendingCnot.step} (Esc to cancel)`;
+    if (state.pendingTwoQubit) {
+      const { gate, step, first } = state.pendingTwoQubit;
+      if (gate === "SWAP") {
+        hint.textContent = `SWAP first qubit set at ${qLabel(first)} on L${step} — click second qubit in L${step} (Esc to cancel)`;
+      } else {
+        hint.textContent = `CNOT control set at ${qLabel(first)} on L${step} — click target qubit in L${step} (Esc to cancel)`;
+      }
     } else if (state.activeTool === "CNOT") {
       hint.textContent = "CNOT tool: click control qubit, then click target qubit in the same layer";
+    } else if (state.activeTool === "SWAP") {
+      hint.textContent = "SWAP tool: click first qubit, then click second qubit in the same layer";
+    } else if (state.activeTool === "CTRL") {
+      hint.textContent = "● CTRL tool: click a cell to gate all other gates in that layer on |1⟩";
+    } else if (state.activeTool === "NCTRL") {
+      hint.textContent = "○ NCTRL tool: click a cell to gate all other gates in that layer on |0⟩";
     } else if (state.activeTool === "ERASE") {
       hint.textContent = "Eraser tool: click any pinned gate to clear it";
     } else {
-      hint.textContent = `Active stamp: ${state.activeTool} · Click a cell to pin · Right-click to clear · Click L# row for constraints`;
+      hint.textContent = `Active stamp: ${gateNodeLabel(state.activeTool)} · Click a cell to pin · Right-click to clear · Click L# row for constraints`;
     }
   }
 
@@ -1022,14 +1057,18 @@
 
   function describeOp(op) {
     if (op.gate === "CNOT") return `CNOT ${qLabel(op.targets[0])}→${qLabel(op.targets[1])}`;
+    if (op.gate === "SWAP") return `SWAP ${qLabel(op.targets[0])}↔${qLabel(op.targets[1])}`;
     if (op.gate === "CTRL") return `● CTRL ${qLabel(op.targets[0])}`;
-    return `${op.gate} ${qLabel(op.targets[0])}`;
+    if (op.gate === "NCTRL") return `○ NCTRL ${qLabel(op.targets[0])}`;
+    return `${gateNodeLabel(op.gate)} ${qLabel(op.targets[0])}`;
   }
 
   function describeOpCompact(op) {
     if (op.gate === "CNOT") return `CX(${qLabel(op.targets[0])}→${qLabel(op.targets[1])})`;
+    if (op.gate === "SWAP") return `SWAP(${qLabel(op.targets[0])}↔${qLabel(op.targets[1])})`;
     if (op.gate === "CTRL") return `●(${qLabel(op.targets[0])})`;
-    return `${op.gate}(${qLabel(op.targets[0])})`;
+    if (op.gate === "NCTRL") return `○(${qLabel(op.targets[0])})`;
+    return `${gateNodeLabel(op.gate)}(${qLabel(op.targets[0])})`;
   }
 
   function renderCircuitGrid() {
@@ -1111,34 +1150,39 @@
         (op) => !op.targets.some((t) => fixedQubits.has(t))
       );
       const allLayerOps = fixedOpsForStep.concat(extraSolvedOps);
-      const ctrlOpsInLayer = allLayerOps.filter((op) => op.gate === "CTRL");
+      const ctrlOpsInLayer = allLayerOps.filter((op) => CONTROL_GATES.has(op.gate));
 
       for (let q = 0; q < state.numQubits; q++) {
         const cell = document.createElement("div");
-        const isPendingCtrl =
-          state.pendingCnot && state.pendingCnot.step === step && state.pendingCnot.control === q;
+        const isPendingFirst =
+          state.pendingTwoQubit && state.pendingTwoQubit.step === step && state.pendingTwoQubit.first === q;
         const isPendingHint =
-          state.pendingCnot && state.pendingCnot.step === step && state.pendingCnot.control !== q;
+          state.pendingTwoQubit && state.pendingTwoQubit.step === step && state.pendingTwoQubit.first !== q;
 
-        cell.className = `circuit-cell${isSelected ? " selected-col" : ""}${isInspected ? " inspected-col" : ""}${isPendingCtrl ? " cnot-pending-ctrl" : ""}${isPendingHint ? " cnot-target-hint" : ""}`;
+        cell.className = `circuit-cell${isSelected ? " selected-col" : ""}${isInspected ? " inspected-col" : ""}${isPendingFirst ? " cnot-pending-ctrl" : ""}${isPendingHint ? " cnot-target-hint" : ""}`;
         cell.dataset.step = String(step);
         cell.dataset.qubit = String(q);
 
-        if (isPendingCtrl) {
+        if (isPendingFirst) {
           const pill = document.createElement("span");
           pill.className = "cnot-pending-pill";
-          pill.textContent = "CTRL";
+          pill.style.setProperty("--gate-color", GATE_COLORS[state.pendingTwoQubit.gate] || "var(--gate-CNOT)");
+          pill.textContent = state.pendingTwoQubit.gate === "SWAP" ? "SWAP" : "CTRL";
           cell.appendChild(pill);
         } else {
-          // Draw horizontal layer-control connector when CTRL dot(s) gate this layer
+          // Draw horizontal layer-control connector when CTRL / NCTRL dot(s) gate this layer
           if (ctrlOpsInLayer.length > 0 && allLayerOps.length > ctrlOpsInLayer.length) {
             const qubitsInLayer = allLayerOps.flatMap((op) => op.targets);
             const left = Math.min(...qubitsInLayer);
             const right = Math.max(...qubitsInLayer);
             if (q >= left && q <= right && left !== right) {
               const allCtrlFixed = ctrlOpsInLayer.every((c) => fixedOpsForStep.includes(c));
+              const onlyNctrl = ctrlOpsInLayer.every((c) => c.gate === "NCTRL");
               const line = document.createElement("div");
               line.className = `cnot-hline${allCtrlFixed ? "" : " solved-line"}`;
+              if (onlyNctrl) {
+                line.style.setProperty("--line-color", "var(--gate-NCTRL)");
+              }
               if (q === left) line.classList.add("dir-right");
               else if (q === right) line.classList.add("dir-left");
               else line.classList.add("dir-through");
@@ -1156,7 +1200,7 @@
         cell.addEventListener("click", () => handleCellClick(step, q));
         cell.addEventListener("contextmenu", (ev) => {
           ev.preventDefault();
-          state.pendingCnot = null;
+          state.pendingTwoQubit = null;
           clearFixedGateAtQubit(step, q);
         });
         grid.appendChild(cell);
@@ -1169,6 +1213,14 @@
       const dot = document.createElement("div");
       dot.className = `cnot-ctrl-dot${isFixed ? "" : " is-solved"}${!isFixed && isStale ? " is-stale" : ""}`;
       dot.title = `${isFixed ? "Fixed" : "Solved"}: Control (●) on ${qLabel(qubit)} — turns all other gates in this layer OFF unless ${qLabel(qubit)} is |1⟩`;
+      cell.appendChild(dot);
+      return;
+    }
+
+    if (op.gate === "NCTRL" && op.targets.includes(qubit)) {
+      const dot = document.createElement("div");
+      dot.className = `nctrl-dot${isFixed ? "" : " is-solved"}${!isFixed && isStale ? " is-stale" : ""}`;
+      dot.title = `${isFixed ? "Fixed" : "Solved"}: Anti-control (○) on ${qLabel(qubit)} — turns all other gates in this layer OFF unless ${qLabel(qubit)} is |0⟩`;
       cell.appendChild(dot);
       return;
     }
@@ -1187,15 +1239,38 @@
       }
       if (qubit === ctrl) {
         const dot = document.createElement("div");
-        dot.className = `cnot-ctrl-dot${isFixed ? "" : " is-solved"}`;
+        dot.className = `cnot-ctrl-dot${isFixed ? "" : " is-solved"}${!isFixed && isStale ? " is-stale" : ""}`;
         dot.title = `${isFixed ? "Fixed" : "Solved"}: CNOT ${qLabel(ctrl)}→${qLabel(tgt)}`;
         cell.appendChild(dot);
       } else if (qubit === tgt) {
         const circle = document.createElement("div");
-        circle.className = `cnot-target-circle${isFixed ? "" : " is-solved"}`;
+        circle.className = `cnot-target-circle${isFixed ? "" : " is-solved"}${!isFixed && isStale ? " is-stale" : ""}`;
         circle.textContent = "+";
         circle.title = `${isFixed ? "Fixed" : "Solved"}: CNOT ${qLabel(ctrl)}→${qLabel(tgt)}`;
         cell.appendChild(circle);
+      }
+      return;
+    }
+
+    if (op.gate === "SWAP" && op.targets.length === 2) {
+      const [first, second] = op.targets;
+      const left = Math.min(first, second);
+      const right = Math.max(first, second);
+      if (qubit >= left && qubit <= right) {
+        const line = document.createElement("div");
+        line.className = `cnot-hline${isFixed ? "" : " solved-line"}`;
+        line.style.setProperty("--line-color", "var(--gate-SWAP)");
+        if (qubit === left) line.classList.add("dir-right");
+        else if (qubit === right) line.classList.add("dir-left");
+        else line.classList.add("dir-through");
+        cell.appendChild(line);
+      }
+      if (qubit === first || qubit === second) {
+        const cross = document.createElement("div");
+        cross.className = `swap-cross${isFixed ? "" : " is-solved"}${!isFixed && isStale ? " is-stale" : ""}`;
+        cross.textContent = "×";
+        cross.title = `${isFixed ? "Fixed" : "Solved"}: SWAP ${qLabel(first)}↔${qLabel(second)}`;
+        cell.appendChild(cross);
       }
       return;
     }
@@ -1204,8 +1279,8 @@
       const node = document.createElement("div");
       node.className = `gate-node ${isFixed ? "is-fixed" : "is-solved"}${!isFixed && isStale ? " is-stale" : ""}`;
       node.style.setProperty("--gate-color", GATE_COLORS[op.gate] || "var(--accent)");
-      node.textContent = op.gate;
-      node.title = `${isFixed ? "Fixed gate" : "Solved gate"}: ${op.gate} ${qLabel(qubit)}`;
+      node.textContent = gateNodeLabel(op.gate);
+      node.title = `${isFixed ? "Fixed gate" : "Solved gate"}: ${gateNodeLabel(op.gate)} ${qLabel(qubit)}`;
 
       if (isFixed) {
         const dot = document.createElement("span");
@@ -1219,36 +1294,43 @@
 
   function handleCellClick(step, qubit) {
     if (state.activeTool === "ERASE") {
-      state.pendingCnot = null;
+      state.pendingTwoQubit = null;
       clearFixedGateAtQubit(step, qubit);
       return;
     }
 
-    if (state.activeTool === "CNOT") {
+    if (TWO_QUBIT_PLACEMENT_GATES.has(state.activeTool)) {
       if (state.numQubits < 2) {
-        showToast("CNOT requires at least 2 qubits.", "error");
+        showToast(`${state.activeTool} requires at least 2 qubits.`, "error");
         return;
       }
-      if (!state.pendingCnot || state.pendingCnot.step !== step) {
-        state.pendingCnot = { step, control: qubit };
+      if (
+        !state.pendingTwoQubit ||
+        state.pendingTwoQubit.step !== step ||
+        state.pendingTwoQubit.gate !== state.activeTool
+      ) {
+        state.pendingTwoQubit = { gate: state.activeTool, step, first: qubit };
         renderToolPalette();
         renderCircuitGrid();
         return;
       }
-      if (state.pendingCnot.control === qubit) {
-        state.pendingCnot = null;
+      if (state.pendingTwoQubit.first === qubit) {
+        state.pendingTwoQubit = null;
         renderToolPalette();
         renderCircuitGrid();
         return;
       }
-      const ctrl = state.pendingCnot.control;
-      state.pendingCnot = null;
-      pinFixedGate(step, "CNOT", [ctrl, qubit]);
+      const first = state.pendingTwoQubit.first;
+      const gateName = state.pendingTwoQubit.gate;
+      state.pendingTwoQubit = null;
+      const targets =
+        gateName === "SWAP" ? [Math.min(first, qubit), Math.max(first, qubit)] : [first, qubit];
+      pinFixedGate(step, gateName, targets);
       renderToolPalette();
       return;
     }
 
-    state.pendingCnot = null;
+    state.pendingTwoQubit = null;
     const existingList = state.fixedGates.get(step) || [];
     const sameGateHere = existingList.find(
       (op) =>
@@ -1323,7 +1405,7 @@
       btn.type = "button";
       btn.className = `gate-pill${active ? " active" : ""}`;
       btn.style.setProperty("--gate-color", GATE_COLORS[gate.name] || "var(--accent)");
-      btn.textContent = gate.name;
+      btn.textContent = gateButtonLabel(gate);
       btn.disabled = !enabled;
       btn.addEventListener("click", () => {
         const set = state.layerConstraints.get(step);
@@ -1607,9 +1689,9 @@
     const targets = state.builderTargets[kind];
 
     if (state.numQubits > 1) {
-      const qLabel = document.createElement("label");
-      qLabel.className = "inline-label";
-      qLabel.innerHTML = `<span>Target q</span>`;
+      const targetQLabel = document.createElement("label");
+      targetQLabel.className = "inline-label";
+      targetQLabel.innerHTML = `<span>Target q</span>`;
       const qSel = document.createElement("select");
       qSel.className = "select-input select-compact";
       for (let q = 0; q < state.numQubits; q++) {
@@ -1622,12 +1704,12 @@
       qSel.addEventListener("change", () => {
         targets.single = Number(qSel.value);
       });
-      qLabel.appendChild(qSel);
-      controls.appendChild(qLabel);
+      targetQLabel.appendChild(qSel);
+      controls.appendChild(targetQLabel);
 
-      const cnotLabel = document.createElement("label");
-      cnotLabel.className = "inline-label";
-      cnotLabel.innerHTML = `<span>CNOT</span>`;
+      const twoQLabel = document.createElement("label");
+      twoQLabel.className = "inline-label";
+      twoQLabel.innerHTML = `<span>2Q</span>`;
       const ctrlSel = document.createElement("select");
       ctrlSel.className = "select-input select-compact";
       const tgtSel = document.createElement("select");
@@ -1661,8 +1743,8 @@
       });
       const arrow = document.createElement("span");
       arrow.textContent = "→";
-      cnotLabel.append(ctrlSel, arrow, tgtSel);
-      controls.appendChild(cnotLabel);
+      twoQLabel.append(ctrlSel, arrow, tgtSel);
+      controls.appendChild(twoQLabel);
     }
 
     const undoBtn = document.createElement("button");
@@ -1694,17 +1776,17 @@
     const gatesDiv = document.createElement("div");
     gatesDiv.className = "builder-gates";
     for (const gate of validGatesForCurrentQubits()) {
-      if (gate.name === "CTRL") continue;
+      if (CONTROL_GATES.has(gate.name)) continue;
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "gate-pill active";
       btn.style.setProperty("--gate-color", GATE_COLORS[gate.name] || "var(--accent)");
-      btn.textContent = `+ ${gate.name}`;
+      btn.textContent = `+ ${gateNodeLabel(gate.name)}`;
       btn.addEventListener("click", () => {
-        const op =
-          gate.num_qubits === 2
-            ? { gate: gate.name, targets: [targets.ctrl, targets.tgt] }
-            : { gate: gate.name, targets: [targets.single] };
+        const isTwoQubit = (gate.arity ?? gate.num_qubits) === 2;
+        const op = isTwoQubit
+          ? { gate: gate.name, targets: [targets.ctrl, targets.tgt] }
+          : { gate: gate.name, targets: [targets.single] };
         applySingleBuilderGate(kind, op);
       });
       gatesDiv.appendChild(btn);
@@ -2205,7 +2287,7 @@
         const valid = new Set(validGatesForCurrentQubits().map((g) => g.name));
         let chosen;
         if (preset === "all") chosen = [...valid];
-        else if (preset === "clifford") chosen = ["H", "S", "X", "Y", "Z", "I", "CNOT"].filter((g) => valid.has(g));
+        else if (preset === "clifford") chosen = ["H", "S", "SDG", "X", "Y", "Z", "I", "CNOT"].filter((g) => valid.has(g));
         else if (preset === "pauli-h") chosen = ["H", "X", "Y", "Z", "I"].filter((g) => valid.has(g));
         else if (preset === "bell") chosen = ["H", "CNOT"].filter((g) => valid.has(g));
         state.globalGates = new Set(chosen);
@@ -2216,7 +2298,7 @@
 
     $("clearFixedBtn").addEventListener("click", () => {
       state.fixedGates.clear();
-      state.pendingCnot = null;
+      state.pendingTwoQubit = null;
       markModified();
       renderCircuitGrid();
       renderLayerInspector();
@@ -2481,8 +2563,8 @@
           $("saveModal").hidden = true;
           return;
         }
-        if (state.pendingCnot) {
-          state.pendingCnot = null;
+        if (state.pendingTwoQubit) {
+          state.pendingTwoQubit = null;
           renderToolPalette();
           renderCircuitGrid();
         }
@@ -2502,16 +2584,19 @@
         t: "T",
         i: "I",
         k: "CTRL",
+        n: "NCTRL",
         c: "CNOT",
+        w: "SWAP",
         e: "ERASE",
         backspace: "ERASE",
         delete: "ERASE",
       };
       const mapped = keyMap[ev.key.toLowerCase()];
       if (mapped) {
-        if ((mapped === "CNOT" || mapped === "CTRL") && state.numQubits < 2) return;
+        const def = state.gates.find((g) => g.name === mapped);
+        if (def && def.num_qubits > state.numQubits) return;
         state.activeTool = mapped;
-        state.pendingCnot = null;
+        state.pendingTwoQubit = null;
         renderToolPalette();
         renderCircuitGrid();
       }
